@@ -13,6 +13,8 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
+import com.example.auth.getFirebaseAuthOrNull
+import com.example.auth.isGoogleSignInConfigured
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.data.AuthenticatedPrefsStore
@@ -24,8 +26,7 @@ import com.example.model.UserPrefs
 import com.example.player.PlaybackController
 import com.example.player.PlaybackSnapshot
 import com.example.rust.AziNativeCore
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import io.flutter.plugin.common.BinaryMessenger
@@ -53,7 +54,7 @@ class AziFlutterBridge(
     private val audioRepository = LocalAudioRepository(appContext)
     private val playbackController = PlaybackController(appContext)
     private val credentialManager = CredentialManager.create(activity)
-    private val auth = Firebase.auth
+    private val auth: FirebaseAuth? = getFirebaseAuthOrNull(appContext)
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
@@ -75,8 +76,8 @@ class AziFlutterBridge(
     private var searchQuery: String = ""
     private var favoritesOnly: Boolean = false
     private var isGuestMode: Boolean = LocalGuestPrefsStore.isGuestSessionActive(appContext)
-    private var currentUid: String? = auth.currentUser?.uid
-    private var currentEmail: String? = auth.currentUser?.email
+    private var currentUid: String? = auth?.currentUser?.uid
+    private var currentEmail: String? = auth?.currentUser?.email
     private var hasAudioPermission: Boolean = checkAudioPermission()
     private var isLoadingTracks: Boolean = false
     private var restoredInitialQueue: Boolean = false
@@ -91,28 +92,40 @@ class AziFlutterBridge(
     }
 
     private fun startObservers() {
-        authJob = scope.launch {
-            auth.authStateFlow().collectLatest { user ->
-                val uid = user?.uid
-                if (uid != null) {
-                    if (isGuestMode) {
-                        LocalGuestPrefsStore.setGuestSessionActive(appContext, false)
-                        isGuestMode = false
+        val firebaseAuth = auth
+        if (firebaseAuth != null) {
+            authJob = scope.launch {
+                firebaseAuth.authStateFlow().collectLatest { user ->
+                    val uid = user?.uid
+                    if (uid != null) {
+                        if (isGuestMode) {
+                            LocalGuestPrefsStore.setGuestSessionActive(appContext, false)
+                            isGuestMode = false
+                        }
+                        currentUid = uid
+                        currentEmail = user.email
+                        attachAuthenticatedSession(uid)
+                    } else if (isGuestMode) {
+                        currentUid = null
+                        currentEmail = null
+                        attachGuestSession()
+                    } else {
+                        currentUid = null
+                        currentEmail = null
+                        detachPrefs()
                     }
-                    currentUid = uid
-                    currentEmail = user.email
-                    attachAuthenticatedSession(uid)
-                } else if (isGuestMode) {
-                    currentUid = null
-                    currentEmail = null
-                    attachGuestSession()
-                } else {
-                    currentUid = null
-                    currentEmail = null
-                    detachPrefs()
+                    emitState()
                 }
-                emitState()
             }
+        } else {
+            currentUid = null
+            currentEmail = null
+            if (isGuestMode) {
+                attachGuestSession()
+            } else {
+                detachPrefs()
+            }
+            emitState()
         }
 
         playbackJob = scope.launch {
@@ -449,6 +462,7 @@ class AziFlutterBridge(
         return mapOf(
             "authMode" to authMode,
             "userEmail" to currentEmail,
+            "googleSignInAvailable" to isGoogleSignInConfigured(appContext),
             "darkTheme" to currentPrefs.darkTheme,
             "hasAudioPermission" to hasAudioPermission,
             "isLoadingTracks" to isLoadingTracks,

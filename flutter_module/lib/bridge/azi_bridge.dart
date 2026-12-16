@@ -72,6 +72,7 @@ class AziPlayerState {
   const AziPlayerState({
     this.authMode = 'none',
     this.userEmail,
+    this.googleSignInAvailable = true,
     this.darkTheme = true,
     this.hasAudioPermission = false,
     this.isLoadingTracks = false,
@@ -86,6 +87,7 @@ class AziPlayerState {
 
   final String authMode; // 'none' | 'google' | 'guest'
   final String? userEmail;
+  final bool googleSignInAvailable;
   final bool darkTheme;
   final bool hasAudioPermission;
   final bool isLoadingTracks;
@@ -117,6 +119,7 @@ class AziPlayerState {
     return AziPlayerState(
       authMode: (map['authMode'] as String?) ?? 'none',
       userEmail: map['userEmail'] as String?,
+      googleSignInAvailable: (map['googleSignInAvailable'] as bool?) ?? true,
       darkTheme: (map['darkTheme'] as bool?) ?? true,
       hasAudioPermission: (map['hasAudioPermission'] as bool?) ?? false,
       isLoadingTracks: (map['isLoadingTracks'] as bool?) ?? false,

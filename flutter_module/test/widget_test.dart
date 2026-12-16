@@ -86,4 +86,12 @@ void main() {
     expect(find.text('Войти через Google'), findsOneWidget);
     expect(find.text('Продолжить как гость'), findsOneWidget);
   });
+
+  test('AziPlayerState reads googleSignInAvailable flag', () {
+    final disabled = AziPlayerState.fromMap({
+      'authMode': 'none',
+      'googleSignInAvailable': false,
+    });
+    expect(disabled.googleSignInAvailable, isFalse);
+  });
 }

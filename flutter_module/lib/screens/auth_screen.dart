@@ -17,6 +17,7 @@ class AuthScreen extends StatelessWidget {
     final isSigningIn = bridge.isSigningIn;
     final error = bridge.authError;
     final dark = bridge.state.darkTheme;
+    final googleAvailable = bridge.state.googleSignInAvailable;
 
     return Scaffold(
       body: SafeArea(
@@ -67,8 +68,9 @@ class AuthScreen extends StatelessWidget {
                         width: double.infinity,
                         height: 54,
                         child: FilledButton(
-                          onPressed:
-                              isSigningIn ? null : bridge.signInWithGoogle,
+                          onPressed: (isSigningIn || !googleAvailable)
+                              ? null
+                              : bridge.signInWithGoogle,
                           child: isSigningIn
                               ? SizedBox(
                                   width: 22,
@@ -91,6 +93,15 @@ class AuthScreen extends StatelessWidget {
                           child: const Text('Продолжить как гость'),
                         ),
                       ),
+                      if (!googleAvailable && error == null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: Text(
+                            'Google Sign-In недоступен (нет google-services.json)',
+                            style: textTheme.bodySmall,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                       AnimatedSize(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,

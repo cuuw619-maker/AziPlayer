@@ -150,7 +150,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           }
                         },
                         itemBuilder: (context) => [
-                          if (state.isGuest)
+                          if (state.isGuest && state.googleSignInAvailable)
                             const PopupMenuItem<String>(
                               value: 'google',
                               child: Text('Войти через Google'),
