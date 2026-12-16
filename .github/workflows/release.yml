@@ -40,7 +40,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-rust-ndk-
 
-      - name: Test & Build Rust Native Core (.so)
+      - name: Test & Build Rust Native Core  (.so)
         working-directory: rust/azi_core
         run: |
           cargo test
