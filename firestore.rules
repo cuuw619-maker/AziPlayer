@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserPrefs(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.darkTheme is bool &&
+             data.favoriteTrackKeys is list &&
+             data.favoriteTrackKeys.size() <= 500 &&
+             (data.favoriteTrackKeys.size() == 0 || (data.favoriteTrackKeys[0] is string && data.favoriteTrackKeys[0].size() <= 256)) &&
+             (!('lastTrackKey' in data) || (data.lastTrackKey is string && data.lastTrackKey.size() <= 256)) &&
+             data.lastPositionMs is int &&
+             data.lastPositionMs >= 0 &&
+             data.lastPositionMs <= 86400000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'darkTheme', 'favoriteTrackKeys', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'darkTheme', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
+                       isValidUserPrefs(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserPrefs(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['favoriteTrackKeys', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lastTrackKey', 'lastPositionMs', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}

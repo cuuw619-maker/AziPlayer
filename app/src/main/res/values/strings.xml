@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Azi Player</string>
+    <string name="sign_in_google">Войти через Google</string>
+    <string name="continue_as_guest">Войти как гость</string>
+    <string name="guest_mode">Гость</string>
+    <string name="sign_out">Выйти</string>
+    <string name="grant_audio_access">Разрешить доступ к музыке</string>
+    <string name="audio_access_title">Доступ к аудио</string>
+    <string name="empty_library_title">Треки не найдены</string>
+    <string name="refresh">Обновить</string>
+    <string name="search_hint">Поиск</string>
+    <string name="favorites_filter">Избранное</string>
+    <string name="toggle_theme">Сменить тему</string>
+    <string name="account">Аккаунт</string>
+    <string name="play">Воспроизвести</string>
+    <string name="pause">Пауза</string>
+    <string name="next_track">Следующий</string>
+    <string name="previous_track">Предыдущий</string>
+    <string name="shuffle">Перемешать</string>
+    <string name="repeat">Повтор</string>
+    <string name="favorite">Избранное</string>
+    <string name="collapse_player">Свернуть</string>
+    <string name="close">Закрыть</string>
+</resources>

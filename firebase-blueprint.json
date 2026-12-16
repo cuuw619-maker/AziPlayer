@@ -1,0 +1,57 @@
+{
+  "entities": {
+    "UserPrefs": {
+      "title": "UserPrefs",
+      "description": "Per-user preferences, theme choice, favorites, and last playback position for Azi Player.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the document owner."
+        },
+        "darkTheme": {
+          "type": "boolean",
+          "description": "True when dark theme is active (default), false for light theme."
+        },
+        "favoriteTrackKeys": {
+          "type": "array",
+          "description": "Bounded list of favorite local track identifiers (up to 500)."
+        },
+        "lastTrackKey": {
+          "type": "string",
+          "description": "Optional identifier of the most recently played track."
+        },
+        "lastPositionMs": {
+          "type": "integer",
+          "description": "Most recent playback position in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on document creation via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "darkTheme",
+        "favoriteTrackKeys",
+        "lastPositionMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrefs"
+      },
+      "description": "Stores private player preferences, favorites, and playback position per authenticated user."
+    }
+  }
+}
