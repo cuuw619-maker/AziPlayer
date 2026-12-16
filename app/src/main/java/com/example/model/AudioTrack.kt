@@ -1,8 +1,5 @@
 package com.example.model
 
-import androidx.compose.runtime.Immutable
-
-@Immutable
 data class AudioTrack(
     val id: Long,
     val contentUri: String,

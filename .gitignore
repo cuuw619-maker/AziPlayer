@@ -18,3 +18,11 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+*.jks
+rust/azi_core/target/
+app/src/main/jniLibs/
+flutter_module/.dart_tool/
+flutter_module/build/
+flutter_module/.flutter-plugins
+flutter_module/.flutter-plugins-dependencies
+

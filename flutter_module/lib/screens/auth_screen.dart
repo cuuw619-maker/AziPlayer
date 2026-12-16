@@ -1,0 +1,120 @@
+import 'package:flutter/material.dart';
+import '../bridge/azi_bridge.dart';
+import '../widgets/azi_logo.dart';
+
+class AuthScreen extends StatelessWidget {
+  const AuthScreen({
+    super.key,
+    required this.bridge,
+  });
+
+  final AziBridgeController bridge;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isSigningIn = bridge.isSigningIn;
+    final error = bridge.authError;
+    final dark = bridge.state.darkTheme;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned(
+              top: 12,
+              right: 12,
+              child: IconButton(
+                onPressed: bridge.toggleTheme,
+                tooltip: dark ? 'Светлая тема' : 'Тёмная тема',
+                icon: Icon(
+                  dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 92,
+                        height: 92,
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(
+                            color: scheme.outlineVariant,
+                            width: 1,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: const AziLogoMark(size: 56),
+                      ),
+                      const SizedBox(height: 24),
+                      Text(
+                        'Azi Player',
+                        style: textTheme.displaySmall,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 36),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 54,
+                        child: FilledButton(
+                          onPressed:
+                              isSigningIn ? null : bridge.signInWithGoogle,
+                          child: isSigningIn
+                              ? SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                    color: scheme.onPrimary,
+                                  ),
+                                )
+                              : const Text('Войти через Google'),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: OutlinedButton(
+                          onPressed:
+                              isSigningIn ? null : bridge.continueAsGuest,
+                          child: const Text('Продолжить как гость'),
+                        ),
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        child: error == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: Text(
+                                  error,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

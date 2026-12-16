@@ -20,21 +20,85 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust & cargo-ndk
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/azi_core/target/
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('rust/azi_core/Cargo.toml', 'rust/azi_core/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
+
+      - name: Test & Build Rust Native Core (.so)
+        run: |
+          cargo test --manifest-path rust/azi_core/Cargo.toml
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          NDK_DIR="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="${SDK_DIR}/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_DIR"
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o app/src/main/jniLibs \
+            build --release --manifest-path rust/azi_core/Cargo.toml
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Test & Build Flutter Module AAR
+        working-directory: flutter_module
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build aar --no-profile
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Secrets & Keystore
+      - name: Decode & Verify APP_KEY Keystore
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          APP_KEY_SECRET: ${{ secrets.APP_KEY || secrets.App_Key }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing. See GITHUB_ACTIONS_SETUP.md."
+          if [ -z "$APP_KEY_SECRET" ]; then
+            echo "ERROR: GitHub Secret 'APP_KEY' is missing. Never creating a temporary keystore when APP_KEY is expected."
             exit 1
           fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: STORE_PASSWORD or KEY_PASSWORD secret is missing."
+            exit 1
+          fi
+          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
+          printf '%s' "$APP_KEY_SECRET" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "ERROR: Decoded keystore from App_Key is empty."
+            exit 1
+          fi
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
           fi
           touch .env
 
@@ -46,12 +110,17 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
+          if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+            echo "ERROR: app-release.apk was not generated."
+            exit 1
+          fi
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: azi-player-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
           retention-days: 30
 
       - name: Create GitHub Release (on tag push)

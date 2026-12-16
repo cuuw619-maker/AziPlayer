@@ -1,0 +1,29 @@
+name: azi_flutter_module
+description: Minimalist Material 3 Expressive UI for Azi Player.
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ">=4.0.0 <7.0.0"
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/plus_jakarta_sans.ttf
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter.ttf
+  module:
+    androidX: true
+    androidPackage: com.azi.flutter_module
+    iosBundleIdentifier: com.azi.flutterModule
