@@ -1,9 +1,39 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:azi_flutter_module/bridge/azi_bridge.dart';
 import 'package:azi_flutter_module/main.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const MethodChannel commandsChannel = MethodChannel('com.azi.player/commands');
+  const MethodChannel eventsChannel = MethodChannel('com.azi.player/events');
+
+  setUp(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(commandsChannel, (call) async {
+      if (call.method == 'getInitialState') {
+        return <String, Object?>{
+          'authMode': 'none',
+          'darkTheme': true,
+          'hasAudioPermission': false,
+          'favoriteTrackKeys': <String>[],
+          'tracks': <Object?>[],
+        };
+      }
+      return true;
+    });
+    messenger.setMockMethodCallHandler(eventsChannel, (call) async => null);
+  });
+
+  tearDown(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(commandsChannel, null);
+    messenger.setMockMethodCallHandler(eventsChannel, null);
+  });
+
   test('formatDurationMs formats m:ss cleanly', () {
     expect(formatDurationMs(0), '0:00');
     expect(formatDurationMs(65000), '1:05');
@@ -47,6 +77,8 @@ void main() {
 
   testWidgets('AziPlayerApp shows AuthScreen initially', (tester) async {
     final controller = AziBridgeController();
+    addTearDown(controller.dispose);
+
     await tester.pumpWidget(AziPlayerApp(controller: controller));
     await tester.pump();
 

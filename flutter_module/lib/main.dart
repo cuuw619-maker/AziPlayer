@@ -23,6 +23,7 @@ class AziPlayerApp extends StatefulWidget {
 class _AziPlayerAppState extends State<AziPlayerApp> {
   late final AziBridgeController _bridge;
   late final bool _ownsController;
+  bool? _lastDarkTheme;
 
   @override
   void initState() {
@@ -40,12 +41,16 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
   }
 
   void _syncSystemUi(bool dark) {
+    if (_lastDarkTheme == dark) return;
+    _lastDarkTheme = dark;
     SystemChrome.setSystemUIOverlayStyle(
       SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        navigationBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
         statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-        navigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        systemNavigationBarIconBrightness:
+            dark ? Brightness.light : Brightness.dark,
+        systemNavigationBarDividerColor: Colors.transparent,
       ),
     );
   }
