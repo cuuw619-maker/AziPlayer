@@ -74,6 +74,8 @@ class AziPlayerState {
     this.userEmail,
     this.googleSignInAvailable = true,
     this.darkTheme = true,
+    this.accentPalette = 'platinum',
+    this.sortOrder = 'title',
     this.hasAudioPermission = false,
     this.isLoadingTracks = false,
     this.searchQuery = '',
@@ -89,6 +91,8 @@ class AziPlayerState {
   final String? userEmail;
   final bool googleSignInAvailable;
   final bool darkTheme;
+  final String accentPalette;
+  final String sortOrder;
   final bool hasAudioPermission;
   final bool isLoadingTracks;
   final String searchQuery;
@@ -121,6 +125,8 @@ class AziPlayerState {
       userEmail: map['userEmail'] as String?,
       googleSignInAvailable: (map['googleSignInAvailable'] as bool?) ?? true,
       darkTheme: (map['darkTheme'] as bool?) ?? true,
+      accentPalette: (map['accentPalette'] as String?) ?? 'platinum',
+      sortOrder: (map['sortOrder'] as String?) ?? 'title',
       hasAudioPermission: (map['hasAudioPermission'] as bool?) ?? false,
       isLoadingTracks: (map['isLoadingTracks'] as bool?) ?? false,
       searchQuery: (map['searchQuery'] as String?) ?? '',
@@ -155,7 +161,7 @@ class AziBridgeController extends ChangeNotifier {
   static const MethodChannel _commands =
       MethodChannel('com.azi.player/commands');
   static const EventChannel _events = EventChannel('com.azi.player/events');
-  static const int _maxArtCacheEntries = 80;
+  static const int _maxArtCacheEntries = 100;
 
   StreamSubscription<dynamic>? _eventSub;
   AziPlayerState _state = const AziPlayerState();
@@ -164,6 +170,7 @@ class AziBridgeController extends ChangeNotifier {
 
   final LinkedHashMap<String, Uint8List?> _artCache =
       LinkedHashMap<String, Uint8List?>();
+  final Set<String> _missingArtKeys = <String>{};
   final Map<String, Future<Uint8List?>> _artPending =
       <String, Future<Uint8List?>>{};
 
@@ -227,7 +234,12 @@ class AziBridgeController extends ChangeNotifier {
   }
 
   Future<void> requestAudioPermission() => _invokeVoid('requestAudioPermission');
-  Future<void> refreshTracks() => _invokeVoid('refreshTracks');
+
+  Future<void> refreshTracks() async {
+    _missingArtKeys.clear();
+    _artCache.clear();
+    await _invokeVoid('refreshTracks');
+  }
 
   Future<void> setSearchQuery(String query) async {
     try {
@@ -235,8 +247,26 @@ class AziBridgeController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> setSortOrder(String sortOrder) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setSortOrder',
+        {'sortOrder': sortOrder},
+      );
+    } catch (_) {}
+  }
+
   Future<void> toggleFavoritesFilter() => _invokeVoid('toggleFavoritesFilter');
   Future<void> toggleTheme() => _invokeVoid('toggleTheme');
+
+  Future<void> setAccentPalette(String accentPalette) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setAccentPalette',
+        {'accentPalette': accentPalette},
+      );
+    } catch (_) {}
+  }
 
   Future<void> toggleFavorite(String trackKey) async {
     try {
@@ -262,51 +292,79 @@ class AziBridgeController extends ChangeNotifier {
   }
 
   Future<void> skipNext() => _invokeVoid('skipNext');
-  Future<void> skipPrevious() => _invokeVoid('skipPrevious');
+
+  Future<void> skipPrevious({bool forceTrack = false}) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'skipPrevious',
+        {'forceTrack': forceTrack},
+      );
+    } catch (_) {}
+  }
+
   Future<void> toggleShuffle() => _invokeVoid('toggleShuffle');
   Future<void> cycleRepeatMode() => _invokeVoid('cycleRepeatMode');
 
-  Uint8List? getCachedArt(String? uri) {
-    if (uri == null || uri.isEmpty) return null;
-    final bytes = _artCache.remove(uri);
+  String? _cacheKeyFor(String? trackKey, String? fallbackUri) {
+    if (trackKey != null && trackKey.isNotEmpty) return trackKey;
+    if (fallbackUri != null && fallbackUri.isNotEmpty) return fallbackUri;
+    return null;
+  }
+
+  Uint8List? getCachedArt(String? trackKey, String? fallbackUri) {
+    final key = _cacheKeyFor(trackKey, fallbackUri);
+    if (key == null || _missingArtKeys.contains(key)) return null;
+    final bytes = _artCache.remove(key);
     if (bytes != null) {
-      _artCache[uri] = bytes;
+      _artCache[key] = bytes;
     }
     return bytes;
   }
 
-  Future<Uint8List?> loadAlbumArt(String? uri) {
-    if (uri == null || uri.isEmpty) {
+  Future<Uint8List?> loadAlbumArt(String? trackKey, String? fallbackUri) {
+    final key = _cacheKeyFor(trackKey, fallbackUri);
+    if (key == null || _missingArtKeys.contains(key)) {
       return Future<Uint8List?>.value(null);
     }
-    if (_artCache.containsKey(uri)) {
-      final cached = _artCache.remove(uri);
-      _artCache[uri] = cached;
+    if (_artCache.containsKey(key)) {
+      final cached = _artCache.remove(key);
+      _artCache[key] = cached;
       return Future<Uint8List?>.value(cached);
     }
-    final existing = _artPending[uri];
+    final existing = _artPending[key];
     if (existing != null) return existing;
 
-    final future = _fetchAlbumArt(uri);
-    _artPending[uri] = future;
+    final future = _fetchAlbumArt(key, trackKey, fallbackUri);
+    _artPending[key] = future;
     return future;
   }
 
-  Future<Uint8List?> _fetchAlbumArt(String uri) async {
+  Future<Uint8List?> _fetchAlbumArt(
+    String cacheKey,
+    String? trackKey,
+    String? fallbackUri,
+  ) async {
     try {
       final bytes = await _commands.invokeMethod<Uint8List>(
         'getAlbumArt',
-        {'albumArtUri': uri},
+        {
+          'trackKey': trackKey,
+          'albumArtUri': fallbackUri,
+        },
       );
+      if (bytes == null || bytes.isEmpty) {
+        _missingArtKeys.add(cacheKey);
+        return null;
+      }
       if (_artCache.length >= _maxArtCacheEntries) {
         _artCache.remove(_artCache.keys.first);
       }
-      _artCache[uri] = bytes;
+      _artCache[cacheKey] = bytes;
       return bytes;
     } catch (_) {
       return null;
     } finally {
-      _artPending.remove(uri);
+      _artPending.remove(cacheKey);
     }
   }
 

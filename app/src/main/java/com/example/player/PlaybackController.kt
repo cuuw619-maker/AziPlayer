@@ -159,12 +159,16 @@ class PlaybackController(context: Context) {
         }
     }
 
-    fun skipPrevious() {
+    fun skipPrevious(forcePreviousTrack: Boolean = false) {
         withController { player ->
-            if (player.currentPosition > 3500L) {
+            if (!forcePreviousTrack && player.currentPosition > 3500L) {
                 player.seekTo(0L)
             } else if (player.hasPreviousMediaItem()) {
                 player.seekToPreviousMediaItem()
+                if (!player.isPlaying) player.play()
+            } else if (forcePreviousTrack && player.mediaItemCount > 1) {
+                player.seekTo(player.mediaItemCount - 1, 0L)
+                if (!player.isPlaying) player.play()
             } else {
                 player.seekTo(0L)
             }

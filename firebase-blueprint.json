@@ -2,7 +2,7 @@
   "entities": {
     "UserPrefs": {
       "title": "UserPrefs",
-      "description": "Per-user preferences, theme choice, favorites, and last playback position for Azi Player.",
+      "description": "Per-user preferences, theme choice, curated accent palette, favorites, and last playback position for Azi Player.",
       "type": "object",
       "properties": {
         "userId": {
@@ -12,6 +12,11 @@
         "darkTheme": {
           "type": "boolean",
           "description": "True when dark theme is active (default), false for light theme."
+        },
+        "accentPalette": {
+          "type": "string",
+          "enum": ["platinum", "champagne", "crimson", "cobalt", "emerald"],
+          "description": "Curated accent palette identifier selected in Settings."
         },
         "favoriteTrackKeys": {
           "type": "array",
@@ -51,7 +56,7 @@
       "schema": {
         "$ref": "#/entities/UserPrefs"
       },
-      "description": "Stores private player preferences, favorites, and playback position per authenticated user."
+      "description": "Stores private player preferences, accent palette, favorites, and playback position per authenticated user."
     }
   }
 }

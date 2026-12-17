@@ -61,14 +61,17 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
       animation: _bridge,
       builder: (context, _) {
         final state = _bridge.state;
+        final palette = AziAccentPalette.fromId(state.accentPalette);
         _syncSystemUi(state.darkTheme);
 
         return MaterialApp(
           title: 'Azi Player',
           debugShowCheckedModeBanner: false,
-          theme: AziTheme.light(),
-          darkTheme: AziTheme.dark(),
+          theme: AziTheme.light(palette),
+          darkTheme: AziTheme.dark(palette),
           themeMode: state.darkTheme ? ThemeMode.dark : ThemeMode.light,
+          themeAnimationDuration: const Duration(milliseconds: 260),
+          themeAnimationCurve: Curves.easeOutCubic,
           home: AnimatedSwitcher(
             duration: const Duration(milliseconds: 260),
             switchInCurve: Curves.easeOutCubic,

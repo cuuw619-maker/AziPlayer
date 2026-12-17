@@ -22,11 +22,16 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidAccentPalette(value) {
+      return value is string && value in ['platinum', 'champagne', 'crimson', 'cobalt', 'emerald'];
+    }
+
     function isValidUserPrefs(data) {
       return data.userId is string &&
              data.userId.size() >= 1 &&
              data.userId.size() <= 128 &&
              data.darkTheme is bool &&
+             (!('accentPalette' in data) || isValidAccentPalette(data.accentPalette)) &&
              data.favoriteTrackKeys is list &&
              data.favoriteTrackKeys.size() <= 500 &&
              (data.favoriteTrackKeys.size() == 0 || (data.favoriteTrackKeys[0] is string && data.favoriteTrackKeys[0].size() <= 256)) &&
@@ -49,7 +54,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'darkTheme', 'favoriteTrackKeys', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'darkTheme', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
                        isValidUserPrefs(incoming());
 
       allow update: if isSignedIn() &&
@@ -60,9 +65,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accentPalette', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['favoriteTrackKeys', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['lastTrackKey', 'lastPositionMs', 'updatedAt']) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'updatedAt'])
+                         incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'updatedAt'])
                        );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;

@@ -3,7 +3,6 @@ package com.example.bridge
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.util.LruCache
@@ -43,6 +42,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Collections
 
 class AziFlutterBridge(
     private val activity: Activity,
@@ -63,6 +63,7 @@ class AziFlutterBridge(
     private val artCache = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
+    private val missingArtKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
     private var prefsStore: PrefsStore? = null
     private var prefsJob: Job? = null
@@ -70,11 +71,13 @@ class AziFlutterBridge(
     private var playbackJob: Job? = null
 
     private var allTracks: List<AudioTrack> = emptyList()
+    private var trackByKey: Map<String, AudioTrack> = emptyMap()
     private var visibleTracks: List<AudioTrack> = emptyList()
     private var currentPrefs: UserPrefs = UserPrefs(darkTheme = true)
     private var currentPlayback: PlaybackSnapshot = PlaybackSnapshot()
     private var searchQuery: String = ""
     private var favoritesOnly: Boolean = false
+    private var sortOrder: String = "title"
     private var isGuestMode: Boolean = LocalGuestPrefsStore.isGuestSessionActive(appContext)
     private var currentUid: String? = auth?.currentUser?.uid
     private var currentEmail: String? = auth?.currentUser?.email
@@ -210,15 +213,26 @@ class AziFlutterBridge(
 
     private fun applyRustFilter() {
         visibleTracks = if (AziNativeCore.isLoaded) {
-            AziNativeCore.filterTracks(searchQuery, favoritesOnly)
+            AziNativeCore.filterTracks(searchQuery, favoritesOnly, sortOrder)
         } else {
             val q = searchQuery.trim()
             val favs = currentPrefs.favoriteTrackKeys.toSet()
-            allTracks.filter { track ->
+            val filtered = allTracks.filter { track ->
                 (!favoritesOnly || track.trackKey in favs) &&
                     (q.isEmpty() ||
                         track.title.contains(q, ignoreCase = true) ||
-                        track.artist.contains(q, ignoreCase = true))
+                        track.artist.contains(q, ignoreCase = true) ||
+                        track.album.contains(q, ignoreCase = true))
+            }
+            when (sortOrder) {
+                "artist" -> filtered.sortedWith(
+                    compareBy<AudioTrack>({ it.artist.lowercase() }, { it.title.lowercase() })
+                )
+                "duration" -> filtered.sortedByDescending { it.durationMs }
+                "recent" -> filtered.sortedByDescending { it.id }
+                else -> filtered.sortedWith(
+                    compareBy<AudioTrack>({ it.title.lowercase() }, { it.artist.lowercase() })
+                )
             }
         }
     }
@@ -245,6 +259,8 @@ class AziFlutterBridge(
                 loaded
             }.onSuccess { loaded ->
                 allTracks = loaded
+                trackByKey = loaded.associateBy { it.trackKey }
+                missingArtKeys.clear()
                 applyRustFilter()
                 maybeRestoreInitialQueue()
             }.onFailure { err ->
@@ -328,6 +344,16 @@ class AziFlutterBridge(
                 emitState()
                 result.success(true)
             }
+            "setSortOrder" -> {
+                val raw = call.argument<String>("sortOrder") ?: "title"
+                sortOrder = when (raw) {
+                    "artist", "duration", "recent" -> raw
+                    else -> "title"
+                }
+                applyRustFilter()
+                emitState()
+                result.success(sortOrder)
+            }
             "toggleFavoritesFilter" -> {
                 favoritesOnly = !favoritesOnly
                 applyRustFilter()
@@ -342,6 +368,15 @@ class AziFlutterBridge(
                     prefsStore?.setDarkTheme(next)
                 }
                 result.success(next)
+            }
+            "setAccentPalette" -> {
+                val normalized = UserPrefs.normalizePalette(call.argument<String>("accentPalette"))
+                currentPrefs = currentPrefs.copy(accentPalette = normalized)
+                emitState()
+                scope.launch {
+                    prefsStore?.setAccentPalette(normalized)
+                }
+                result.success(normalized)
             }
             "toggleFavorite" -> {
                 val trackKey = call.argument<String>("trackKey") ?: ""
@@ -377,7 +412,8 @@ class AziFlutterBridge(
                 result.success(true)
             }
             "skipPrevious" -> {
-                playbackController.skipPrevious()
+                val forceTrack = call.argument<Boolean>("forceTrack") ?: false
+                playbackController.skipPrevious(forcePreviousTrack = forceTrack)
                 result.success(true)
             }
             "toggleShuffle" -> {
@@ -389,26 +425,30 @@ class AziFlutterBridge(
                 result.success(true)
             }
             "getAlbumArt" -> {
+                val trackKey = call.argument<String>("trackKey")
                 val artUri = call.argument<String>("albumArtUri")
-                if (artUri.isNullOrBlank()) {
+                val track = trackKey?.let { trackByKey[it] }
+                val cacheKey = trackKey?.takeIf { it.isNotBlank() } ?: artUri
+                if (cacheKey.isNullOrBlank()) {
                     result.success(null)
                 } else {
-                    val cached = artCache.get(artUri)
+                    val cached = artCache.get(cacheKey)
                     if (cached != null) {
                         result.success(cached)
+                    } else if (missingArtKeys.contains(cacheKey)) {
+                        result.success(null)
                     } else {
                         scope.launch {
-                            val bytes = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    appContext.contentResolver.openInputStream(Uri.parse(artUri))?.use {
-                                        it.readBytes()
-                                    }
-                                }.getOrNull()
-                            }
+                            val bytes = audioRepository.loadTrackArtwork(
+                                contentUri = track?.contentUri,
+                                fallbackAlbumArtUri = artUri ?: track?.albumArtUri,
+                                albumTitle = track?.album
+                            )
                             if (bytes != null && bytes.isNotEmpty()) {
-                                artCache.put(artUri, bytes)
+                                artCache.put(cacheKey, bytes)
                                 result.success(bytes)
                             } else {
+                                missingArtKeys.add(cacheKey)
                                 result.success(null)
                             }
                         }
@@ -457,13 +497,15 @@ class AziFlutterBridge(
             else -> "none"
         }
         val activeTrack = currentPlayback.currentTrackKey?.let { key ->
-            allTracks.firstOrNull { it.trackKey == key }
+            trackByKey[key] ?: allTracks.firstOrNull { it.trackKey == key }
         }
         return mapOf(
             "authMode" to authMode,
             "userEmail" to currentEmail,
             "googleSignInAvailable" to isGoogleSignInConfigured(appContext),
             "darkTheme" to currentPrefs.darkTheme,
+            "accentPalette" to currentPrefs.accentPalette,
+            "sortOrder" to sortOrder,
             "hasAudioPermission" to hasAudioPermission,
             "isLoadingTracks" to isLoadingTracks,
             "searchQuery" to searchQuery,

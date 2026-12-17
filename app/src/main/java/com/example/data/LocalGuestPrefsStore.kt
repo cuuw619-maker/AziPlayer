@@ -12,6 +12,9 @@ class LocalGuestPrefsStore(context: Context) : PrefsStore {
 
     private fun readPrefs(): UserPrefs {
         val darkTheme = prefs.getBoolean(KEY_DARK_THEME, true)
+        val accentPalette = UserPrefs.normalizePalette(
+            prefs.getString(KEY_ACCENT_PALETTE, UserPrefs.DEFAULT_ACCENT_PALETTE)
+        )
         val favorites = prefs.getStringSet(KEY_FAVORITES, emptySet())
             ?.toList()
             ?.sorted()
@@ -22,6 +25,7 @@ class LocalGuestPrefsStore(context: Context) : PrefsStore {
             id = "guest",
             userId = "guest",
             darkTheme = darkTheme,
+            accentPalette = accentPalette,
             favoriteTrackKeys = favorites,
             lastTrackKey = lastTrackKey,
             lastPositionMs = lastPosMs
@@ -34,6 +38,13 @@ class LocalGuestPrefsStore(context: Context) : PrefsStore {
 
     override suspend fun setDarkTheme(darkTheme: Boolean): Result<Unit> {
         prefs.edit().putBoolean(KEY_DARK_THEME, darkTheme).apply()
+        state.value = readPrefs()
+        return Result.success(Unit)
+    }
+
+    override suspend fun setAccentPalette(accentPalette: String): Result<Unit> {
+        val normalized = UserPrefs.normalizePalette(accentPalette)
+        prefs.edit().putString(KEY_ACCENT_PALETTE, normalized).apply()
         state.value = readPrefs()
         return Result.success(Unit)
     }
@@ -62,6 +73,7 @@ class LocalGuestPrefsStore(context: Context) : PrefsStore {
     companion object {
         private const val PREFS_NAME = "azi_guest_prefs"
         private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_ACCENT_PALETTE = "accent_palette"
         private const val KEY_FAVORITES = "favorite_keys"
         private const val KEY_LAST_TRACK = "last_track_key"
         private const val KEY_LAST_POS = "last_position_ms"

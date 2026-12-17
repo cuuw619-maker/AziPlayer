@@ -46,6 +46,7 @@ test("Unauthenticated user cannot read or write user preferences", async () => {
     unauthDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       darkTheme: true,
+      accentPalette: "platinum",
       favoriteTrackKeys: [],
       lastPositionMs: 0,
       createdAt: new Date(Date.now() - 1000),
@@ -62,6 +63,7 @@ test("Owner can create, read, and partially update preferences matching Kotlin w
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       darkTheme: true,
+      accentPalette: "platinum",
       favoriteTrackKeys: [],
       lastPositionMs: 0,
       createdAt: created,
@@ -75,6 +77,14 @@ test("Owner can create, read, and partially update preferences matching Kotlin w
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       darkTheme: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Accent palette partial update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accentPalette: "cobalt",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -97,7 +107,7 @@ test("Owner can create, read, and partially update preferences matching Kotlin w
   );
 });
 
-test("Cross-user access, list scraping, ghost fields, and immutable mutations are rejected", async () => {
+test("Cross-user access, list scraping, ghost fields, invalid palette, and immutable mutations are rejected", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
@@ -106,10 +116,19 @@ test("Cross-user access, list scraping, ghost fields, and immutable mutations ar
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       darkTheme: true,
+      accentPalette: "platinum",
       favoriteTrackKeys: [],
       lastPositionMs: 0,
       createdAt: created,
       updatedAt: created,
+    })
+  );
+
+  // Invalid accent palette denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accentPalette: "neon_bogus",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
@@ -131,6 +150,7 @@ test("Cross-user access, list scraping, ghost fields, and immutable mutations ar
       id: BOB_UID,
       userId: BOB_UID,
       darkTheme: true,
+      accentPalette: "platinum",
       favoriteTrackKeys: [],
       lastPositionMs: 0,
       createdAt: created,
@@ -151,6 +171,7 @@ test("Cross-user access, list scraping, ghost fields, and immutable mutations ar
     bobDb.collection("users").doc(BOB_UID).set({
       userId: BOB_UID,
       darkTheme: true,
+      accentPalette: "platinum",
       favoriteTrackKeys: [],
       lastPositionMs: 0,
       createdAt: new Date(Date.now() + 60000),

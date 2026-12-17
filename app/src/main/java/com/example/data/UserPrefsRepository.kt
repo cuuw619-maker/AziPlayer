@@ -43,10 +43,13 @@ class UserPrefsRepository(
             docRef.snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
-                        snapshot.toObject(
+                        val parsed = snapshot.toObject(
                             UserPrefs::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ) ?: UserPrefs(userId = uid, darkTheme = true)
+                        parsed.copy(
+                            accentPalette = UserPrefs.normalizePalette(parsed.accentPalette)
+                        )
                     } else {
                         UserPrefs(userId = uid, darkTheme = true)
                     }
@@ -76,6 +79,7 @@ class UserPrefsRepository(
                 val payload = mapOf(
                     "userId" to uid,
                     "darkTheme" to true,
+                    "accentPalette" to UserPrefs.DEFAULT_ACCENT_PALETTE,
                     "favoriteTrackKeys" to emptyList<String>(),
                     "lastPositionMs" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -104,6 +108,7 @@ class UserPrefsRepository(
                     mapOf(
                         "userId" to uid,
                         "darkTheme" to darkTheme,
+                        "accentPalette" to UserPrefs.DEFAULT_ACCENT_PALETTE,
                         "favoriteTrackKeys" to emptyList<String>(),
                         "lastPositionMs" to 0L,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -114,6 +119,43 @@ class UserPrefsRepository(
                 docRef.update(
                     mapOf(
                         "darkTheme" to darkTheme,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setAccentPalette(userId: String, accentPalette: String): Result<Unit> {
+        var docPath = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val normalized = UserPrefs.normalizePalette(accentPalette)
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "darkTheme" to true,
+                        "accentPalette" to normalized,
+                        "favoriteTrackKeys" to emptyList<String>(),
+                        "lastPositionMs" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "accentPalette" to normalized,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -145,6 +187,7 @@ class UserPrefsRepository(
                     mapOf(
                         "userId" to uid,
                         "darkTheme" to true,
+                        "accentPalette" to UserPrefs.DEFAULT_ACCENT_PALETTE,
                         "favoriteTrackKeys" to bounded,
                         "lastPositionMs" to 0L,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -188,6 +231,7 @@ class UserPrefsRepository(
                     mapOf(
                         "userId" to uid,
                         "darkTheme" to true,
+                        "accentPalette" to UserPrefs.DEFAULT_ACCENT_PALETTE,
                         "favoriteTrackKeys" to emptyList<String>(),
                         "lastTrackKey" to trackKey,
                         "lastPositionMs" to safePos,

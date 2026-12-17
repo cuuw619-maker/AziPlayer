@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../theme/azi_theme.dart';
 import '../widgets/azi_logo.dart';
 import '../widgets/now_playing_sheet.dart';
 
@@ -16,7 +17,7 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  bool _searchOpen = false;
+  int _tabIndex = 0;
   late final TextEditingController _searchController;
 
   @override
@@ -31,16 +32,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _toggleSearch() {
-    setState(() {
-      _searchOpen = !_searchOpen;
-      if (!_searchOpen) {
-        _searchController.clear();
-        widget.bridge.setSearchQuery('');
-      }
-    });
   }
 
   void _openNowPlaying() {
@@ -73,146 +64,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     final state = widget.bridge.state;
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final currentTrack = state.currentTrack;
 
     return Scaffold(
       body: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
             child: Column(
               children: [
-                // Minimalist top bar
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
-                  child: Row(
+                Expanded(
+                  child: IndexedStack(
+                    index: _tabIndex,
                     children: [
-                      const AziLogoMark(size: 32),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Azi Player',
-                          style: textTheme.titleLarge,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      _SongsTab(
+                        bridge: widget.bridge,
+                        state: state,
+                        searchController: _searchController,
                       ),
-                      IconButton(
-                        onPressed: _toggleSearch,
-                        tooltip: 'Поиск',
-                        icon: Icon(
-                          _searchOpen
-                              ? Icons.close_rounded
-                              : Icons.search_rounded,
-                          color: _searchOpen
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: widget.bridge.toggleFavoritesFilter,
-                        tooltip: 'Избранное',
-                        icon: Icon(
-                          state.favoritesOnly
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: state.favoritesOnly
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: widget.bridge.toggleTheme,
-                        tooltip: state.darkTheme
-                            ? 'Светлая тема'
-                            : 'Тёмная тема',
-                        icon: Icon(
-                          state.darkTheme
-                              ? Icons.light_mode_rounded
-                              : Icons.dark_mode_rounded,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        tooltip: 'Аккаунт',
-                        icon: Icon(
-                          Icons.account_circle_rounded,
-                          color: state.isGuest
-                              ? scheme.onSurfaceVariant
-                              : scheme.primary,
-                        ),
-                        onSelected: (value) {
-                          if (value == 'google') {
-                            widget.bridge.signInWithGoogle();
-                          } else if (value == 'signout') {
-                            widget.bridge.signOut();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          if (state.isGuest && state.googleSignInAvailable)
-                            const PopupMenuItem<String>(
-                              value: 'google',
-                              child: Text('Войти через Google'),
-                            ),
-                          PopupMenuItem<String>(
-                            value: 'signout',
-                            child: Text(
-                              state.isGuest ? 'Сменить вход' : 'Выйти',
-                            ),
-                          ),
-                        ],
+                      _SettingsTab(
+                        bridge: widget.bridge,
+                        state: state,
                       ),
                     ],
                   ),
                 ),
-
-                // Smooth expandable search field
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: _searchOpen
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                          child: TextField(
-                            controller: _searchController,
-                            autofocus: true,
-                            onChanged: widget.bridge.setSearchQuery,
-                            textInputAction: TextInputAction.search,
-                            decoration: InputDecoration(
-                              hintText: 'Поиск треков и исполнителей',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: _searchController.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        widget.bridge.setSearchQuery('');
-                                      },
-                                      icon: const Icon(Icons.clear_rounded),
-                                    ),
-                              filled: true,
-                              fillColor: scheme.surfaceContainer,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(18),
-                                borderSide: BorderSide.none,
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-
-                // Body content
-                Expanded(
-                  child: _buildBody(context, state),
-                ),
-
-                // Floating Mini-Player
                 AnimatedSize(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
@@ -230,6 +107,191 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
       ),
+      bottomNavigationBar: RepaintBoundary(
+        child: NavigationBar(
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) {
+            if (_tabIndex == idx) return;
+            setState(() => _tabIndex = idx);
+          },
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.music_note_outlined),
+              selectedIcon: Icon(
+                Icons.music_note_rounded,
+                color: scheme.primary,
+              ),
+              label: 'Песни',
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.tune_outlined),
+              selectedIcon: Icon(
+                Icons.tune_rounded,
+                color: scheme.primary,
+              ),
+              label: 'Настройки',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SongsTab extends StatelessWidget {
+  const _SongsTab({
+    required this.bridge,
+    required this.state,
+    required this.searchController,
+  });
+
+  final AziBridgeController bridge;
+  final AziPlayerState state;
+  final TextEditingController searchController;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              AziLogoMark(size: 28, primaryColor: scheme.onSurface),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Песни',
+                  style: textTheme.titleLarge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (state.hasAudioPermission)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${state.tracks.length}',
+                    style: textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+
+        // Persistent Search Field inside Songs tab
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          child: TextField(
+            controller: searchController,
+            onChanged: (value) {
+              bridge.setSearchQuery(value);
+            },
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Поиск треков, исполнителей, альбомов',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: searchController,
+                builder: (context, value, _) {
+                  if (value.text.isEmpty) return const SizedBox.shrink();
+                  return AziSpringTap(
+                    onTap: () {
+                      searchController.clear();
+                      bridge.setSearchQuery('');
+                    },
+                    child: IconButton(
+                      onPressed: () {
+                        searchController.clear();
+                        bridge.setSearchQuery('');
+                      },
+                      tooltip: 'Очистить',
+                      icon: const Icon(Icons.clear_rounded),
+                    ),
+                  );
+                },
+              ),
+              filled: true,
+              fillColor: scheme.surfaceContainer,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(18),
+                borderSide: BorderSide.none,
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
+            ),
+          ),
+        ),
+
+        // Filter & Sort interactive pills
+        if (state.hasAudioPermission)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                _MorphPillChip(
+                  label: 'Избранное',
+                  icon: state.favoritesOnly
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  selected: state.favoritesOnly,
+                  onTap: bridge.toggleFavoritesFilter,
+                ),
+                const SizedBox(width: 8),
+                _MorphPillChip(
+                  label: 'Название',
+                  selected: state.sortOrder == 'title',
+                  onTap: () => bridge.setSortOrder('title'),
+                ),
+                const SizedBox(width: 8),
+                _MorphPillChip(
+                  label: 'Исполнитель',
+                  selected: state.sortOrder == 'artist',
+                  onTap: () => bridge.setSortOrder('artist'),
+                ),
+                const SizedBox(width: 8),
+                _MorphPillChip(
+                  label: 'Время',
+                  selected: state.sortOrder == 'duration',
+                  onTap: () => bridge.setSortOrder('duration'),
+                ),
+                const SizedBox(width: 8),
+                _MorphPillChip(
+                  label: 'Недавние',
+                  selected: state.sortOrder == 'recent',
+                  onTap: () => bridge.setSortOrder('recent'),
+                ),
+              ],
+            ),
+          ),
+
+        const SizedBox(height: 6),
+
+        Expanded(
+          child: _buildBody(context, state),
+        ),
+      ],
     );
   }
 
@@ -257,7 +319,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               const SizedBox(height: 18),
               FilledButton(
-                onPressed: widget.bridge.requestAudioPermission,
+                onPressed: bridge.requestAudioPermission,
                 child: const Text('Разрешить доступ'),
               ),
             ],
@@ -282,22 +344,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Icon(
                 state.favoritesOnly
                     ? Icons.favorite_border_rounded
-                    : Icons.music_off_rounded,
+                    : (state.searchQuery.isNotEmpty
+                        ? Icons.search_off_rounded
+                        : Icons.music_off_rounded),
                 size: 46,
                 color: scheme.onSurfaceVariant,
               ),
               const SizedBox(height: 14),
               Text(
-                state.favoritesOnly
-                    ? 'Нет избранных треков'
-                    : 'Локальные треки не найдены',
+                state.searchQuery.isNotEmpty
+                    ? 'Ничего не найдено по запросу'
+                    : (state.favoritesOnly
+                        ? 'Нет избранных треков'
+                        : 'Локальные треки не найдены'),
                 style: textTheme.titleMedium,
                 textAlign: TextAlign.center,
               ),
               if (!state.favoritesOnly && state.searchQuery.isEmpty) ...[
                 const SizedBox(height: 14),
                 OutlinedButton(
-                  onPressed: widget.bridge.refreshTracks,
+                  onPressed: bridge.refreshTracks,
                   child: const Text('Обновить'),
                 ),
               ],
@@ -309,12 +375,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     return RefreshIndicator(
       color: scheme.primary,
-      onRefresh: widget.bridge.refreshTracks,
+      onRefresh: bridge.refreshTracks,
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+        cacheExtent: 960,
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 14),
         itemExtent: 76,
         itemCount: state.tracks.length,
         itemBuilder: (context, index) {
@@ -325,14 +392,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
           return RepaintBoundary(
             child: _TrackTile(
-              bridge: widget.bridge,
+              key: ValueKey<String>(track.trackKey),
+              bridge: bridge,
               track: track,
               isCurrent: isCurrent,
               isPlaying: isCurrent && state.playback.isPlaying,
               isFavorite: isFav,
-              onPlay: () => widget.bridge.playTrack(track.trackKey),
+              onPlay: () => bridge.playTrack(track.trackKey),
               onToggleFavorite: () =>
-                  widget.bridge.toggleFavorite(track.trackKey),
+                  bridge.toggleFavorite(track.trackKey),
             ),
           );
         },
@@ -341,8 +409,487 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
+class _MorphPillChip extends StatefulWidget {
+  const _MorphPillChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+
+  @override
+  State<_MorphPillChip> createState() => _MorphPillChipState();
+}
+
+class _MorphPillChipState extends State<_MorphPillChip> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 1.07 : 1.0,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.selected ? 16 : 13,
+            vertical: 8,
+          ),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(widget.selected ? 14 : 20),
+            border: Border.all(
+              color: widget.selected ? scheme.primary : scheme.outlineVariant,
+              width: widget.selected ? 1.2 : 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.icon != null) ...[
+                Icon(
+                  widget.icon,
+                  size: 16,
+                  color: widget.selected
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                widget.label,
+                style: textTheme.labelMedium?.copyWith(
+                  color: widget.selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant,
+                  fontWeight:
+                      widget.selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsTab extends StatelessWidget {
+  const _SettingsTab({
+    required this.bridge,
+    required this.state,
+  });
+
+  final AziBridgeController bridge;
+  final AziPlayerState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final selectedPalette = AziAccentPalette.fromId(state.accentPalette);
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Row(
+            children: [
+              AziLogoMark(size: 28, primaryColor: scheme.onSurface),
+              const SizedBox(width: 10),
+              Text('Настройки', style: textTheme.titleLarge),
+            ],
+          ),
+        ),
+
+        // Theme section
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Тема оформления', style: textTheme.titleMedium),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ThemeChoiceCard(
+                        icon: Icons.dark_mode_rounded,
+                        label: 'Тёмная',
+                        selected: state.darkTheme,
+                        onTap: () {
+                          if (!state.darkTheme) bridge.toggleTheme();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _ThemeChoiceCard(
+                        icon: Icons.light_mode_rounded,
+                        label: 'Светлая',
+                        selected: !state.darkTheme,
+                        onTap: () {
+                          if (state.darkTheme) bridge.toggleTheme();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Text('Акцентный цвет', style: textTheme.titleMedium),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: AziAccentPalette.values.map((palette) {
+                    final swatchColor = state.darkTheme
+                        ? palette.darkPrimary
+                        : palette.lightPrimary;
+                    final isSelected = selectedPalette == palette;
+                    return _AccentSwatchTile(
+                      label: palette.label,
+                      swatchColor: swatchColor,
+                      selected: isSelected,
+                      onTap: () => bridge.setAccentPalette(palette.id),
+                    );
+                  }).toList(growable: false),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Library & Rust Core card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Медиатека', style: textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Text(
+                  state.hasAudioPermission
+                      ? 'Треков в библиотеке: ${state.tracks.length}'
+                      : 'Разрешение на чтение аудио не выдано',
+                  style: textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  state.rustLoaded
+                      ? 'Ядро обработки: Rust Native Core активно'
+                      : 'Ядро обработки: резервный режим Kotlin',
+                  style: textTheme.bodySmall,
+                ),
+                const SizedBox(height: 14),
+                AziSpringTap(
+                  pressedScale: 1.03,
+                  onTap: state.hasAudioPermission
+                      ? bridge.refreshTracks
+                      : bridge.requestAudioPermission,
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: state.hasAudioPermission
+                          ? bridge.refreshTracks
+                          : bridge.requestAudioPermission,
+                      icon: Icon(
+                        state.hasAudioPermission
+                            ? Icons.refresh_rounded
+                            : Icons.folder_open_rounded,
+                      ),
+                      label: Text(
+                        state.hasAudioPermission
+                            ? 'Обновить треки'
+                            : 'Разрешить доступ к аудио',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Account card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.account_circle_rounded,
+                      color: state.isGuest
+                          ? scheme.onSurfaceVariant
+                          : scheme.primary,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            state.isGuest
+                                ? 'Гостевой режим'
+                                : (state.userEmail ?? 'Google Аккаунт'),
+                            style: textTheme.titleMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            state.isGuest
+                                ? 'Настройки сохраняются локально'
+                                : 'Синхронизация с облаком активна',
+                            style: textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (state.isGuest && !state.googleSignInAvailable) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Google Sign-In недоступен: в сборку не добавлен google-services.json.',
+                    style: textTheme.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: 14),
+                if (state.isGuest && state.googleSignInAvailable) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed:
+                          bridge.isSigningIn ? null : bridge.signInWithGoogle,
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('Войти через Google'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: bridge.signOut,
+                    icon: const Icon(Icons.logout_rounded),
+                    label: Text(state.isGuest ? 'Сменить вход' : 'Выйти'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemeChoiceCard extends StatefulWidget {
+  const _ThemeChoiceCard({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_ThemeChoiceCard> createState() => _ThemeChoiceCardState();
+}
+
+class _ThemeChoiceCardState extends State<_ThemeChoiceCard> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 1.04 : 1.0,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(widget.selected ? 16 : 22),
+            border: Border.all(
+              color: widget.selected ? scheme.primary : Colors.transparent,
+              width: 1.4,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                widget.icon,
+                size: 20,
+                color: widget.selected
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                widget.label,
+                style: textTheme.labelLarge?.copyWith(
+                  color: widget.selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccentSwatchTile extends StatefulWidget {
+  const _AccentSwatchTile({
+    required this.label,
+    required this.swatchColor,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color swatchColor;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_AccentSwatchTile> createState() => _AccentSwatchTileState();
+}
+
+class _AccentSwatchTileState extends State<_AccentSwatchTile> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 1.07 : 1.0,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.selected ? 14 : 12,
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(widget.selected ? 14 : 20),
+            border: Border.all(
+              color: widget.selected ? scheme.primary : scheme.outlineVariant,
+              width: widget.selected ? 1.4 : 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: widget.selected ? 20 : 18,
+                height: widget.selected ? 20 : 18,
+                decoration: BoxDecoration(
+                  color: widget.swatchColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: scheme.outline,
+                    width: 1,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: widget.selected
+                    ? Icon(
+                        Icons.check_rounded,
+                        size: 13,
+                        color: scheme.onPrimary,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                widget.label,
+                style: textTheme.labelMedium?.copyWith(
+                  color: widget.selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurface,
+                  fontWeight:
+                      widget.selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TrackTile extends StatelessWidget {
   const _TrackTile({
+    super.key,
     required this.bridge,
     required this.track,
     required this.isCurrent,
@@ -380,6 +927,7 @@ class _TrackTile extends StatelessWidget {
               children: [
                 ArtworkBox(
                   bridge: bridge,
+                  trackKey: track.trackKey,
                   albumArtUri: track.albumArtUri,
                   size: 52,
                   borderRadius: 14,
@@ -411,17 +959,26 @@ class _TrackTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                IconButton(
-                  onPressed: onToggleFavorite,
-                  tooltip: isFavorite ? 'Убрать из избранного' : 'В избранное',
-                  icon: Icon(
-                    isFavorite
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    size: 20,
-                    color: isFavorite
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
+                AziSpringTap(
+                  onTap: onToggleFavorite,
+                  child: IconButton(
+                    onPressed: onToggleFavorite,
+                    tooltip: isFavorite ? 'Убрать из избранного' : 'В избранное',
+                    icon: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, anim) =>
+                          ScaleTransition(scale: anim, child: child),
+                      child: Icon(
+                        isFavorite
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        key: ValueKey<bool>(isFavorite),
+                        size: 20,
+                        color: isFavorite
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -456,78 +1013,90 @@ class _MiniPlayerBar extends StatelessWidget {
     final progress = (playback.positionMs / total).clamp(0.0, 1.0);
 
     return RepaintBoundary(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-        child: Material(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                  child: Row(
-                    children: [
-                      ArtworkBox(
-                        bridge: bridge,
-                        albumArtUri: track.albumArtUri,
-                        size: 46,
-                        borderRadius: 14,
-                        isActive: playback.isPlaying,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodyLarge?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall,
-                            ),
-                          ],
+      child: GestureDetector(
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0.0;
+          if (vx < -280) {
+            bridge.skipNext();
+          } else if (vx > 280) {
+            bridge.skipPrevious(forceTrack: true);
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Material(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                    child: Row(
+                      children: [
+                        ArtworkBox(
+                          bridge: bridge,
+                          trackKey: track.trackKey,
+                          albumArtUri: track.albumArtUri,
+                          size: 46,
+                          borderRadius: 14,
+                          isActive: playback.isPlaying,
                         ),
-                      ),
-                      IconButton(
-                        onPressed: bridge.togglePlayPause,
-                        tooltip:
-                            playback.isPlaying ? 'Пауза' : 'Воспроизвести',
-                        icon: Icon(
-                          playback.isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          size: 28,
-                          color: scheme.primary,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            switchInCurve: Curves.easeOutCubic,
+                            child: Column(
+                              key: ValueKey<String>(track.trackKey),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        onPressed: bridge.skipNext,
-                        tooltip: 'Следующий трек',
-                        icon: const Icon(Icons.skip_next_rounded, size: 26),
-                      ),
-                    ],
+                        AziMorphPlayButton(
+                          isPlaying: playback.isPlaying,
+                          onTap: bridge.togglePlayPause,
+                          compact: true,
+                        ),
+                        AziSpringTap(
+                          onTap: bridge.skipNext,
+                          child: IconButton(
+                            onPressed: bridge.skipNext,
+                            tooltip: 'Следующий трек',
+                            icon: const Icon(Icons.skip_next_rounded, size: 26),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 2.5,
-                  backgroundColor: Colors.transparent,
-                  valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
-                ),
-              ],
+                  LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 2.5,
+                    backgroundColor: Colors.transparent,
+                    valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

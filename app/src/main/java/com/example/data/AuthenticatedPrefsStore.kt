@@ -17,6 +17,9 @@ class AuthenticatedPrefsStore(
     override suspend fun setDarkTheme(darkTheme: Boolean): Result<Unit> =
         repository.setDarkTheme(userId, darkTheme)
 
+    override suspend fun setAccentPalette(accentPalette: String): Result<Unit> =
+        repository.setAccentPalette(userId, accentPalette)
+
     override suspend fun setFavorites(favoriteTrackKeys: List<String>): Result<Unit> =
         repository.setFavorites(userId, favoriteTrackKeys)
 

@@ -25,28 +25,29 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
-      - name: Cache Rust & cargo-ndk
+      - name: Install prebuilt cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Rust build artifacts
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/bin/cargo-ndk
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rust/azi_core/target/
-          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('rust/azi_core/Cargo.toml', 'rust/azi_core/Cargo.lock') }}
+          key: ${{ runner.os }}-rust-arm-${{ hashFiles('rust/azi_core/Cargo.toml', 'rust/azi_core/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-rust-ndk-
+            ${{ runner.os }}-rust-arm-
 
       - name: Test & Build Rust Native Core (.so)
         working-directory: rust/azi_core
         run: |
           cargo test
-          if ! command -v cargo-ndk >/dev/null 2>&1; then
-            cargo install cargo-ndk --locked
-          fi
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           NDK_DIR="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$NDK_DIR" ]; then
@@ -59,10 +60,9 @@ jobs:
           cargo ndk \
             -t arm64-v8a \
             -t armeabi-v7a \
-            -t x86_64 \
             -o "$OUT_DIR" \
             build --release
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          for abi in arm64-v8a armeabi-v7a; do
             test -f "${OUT_DIR}/${abi}/libazi_core.so"
           done
 
@@ -72,18 +72,28 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Cache Flutter Pub & Module Artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            flutter_module/.dart_tool
+          key: ${{ runner.os }}-flutter-pub-${{ hashFiles('flutter_module/pubspec.yaml', 'flutter_module/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-pub-
+
       - name: Test & Build Flutter Module AAR
         working-directory: flutter_module
         run: |
           flutter pub get
           flutter analyze
           flutter test
-          flutter build aar --no-profile
+          flutter build aar --no-profile --target-platform android-arm,android-arm64
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode & Verify APP_KEY Keystore
+      - name: Verify APP_KEY Keystore & Firebase Config
         env:
           APP_KEY_SECRET: ${{ secrets.APP_KEY || secrets.App_Key }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -93,6 +103,13 @@ jobs:
           bash .github/scripts/verify_keystore.sh "${{ github.workspace }}/my-upload-key.jks"
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret override."
+          fi
+          if [ -f "app/google-services.json" ]; then
+            python3 -m json.tool app/google-services.json >/dev/null
+            echo "Verified repository app/google-services.json."
+          else
+            echo "::warning::app/google-services.json is missing from the repository; Google Sign-In will stay disabled until pushed."
           fi
           touch .env
 
@@ -103,7 +120,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --parallel --build-cache --stacktrace
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_PATH" ]; then
             echo "::error::app-release.apk was not generated."
