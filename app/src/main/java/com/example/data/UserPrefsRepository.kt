@@ -68,15 +68,16 @@ class UserPrefsRepository(
         )
     }
 
-    suspend fun ensureInitialized(userId: String): Result<Unit> {
+    suspend fun ensureInitialized(userId: String, email: String? = auth.currentUser?.email): Result<Unit> {
         var docPath = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             val snapshot = docRef.get().await()
+            val cleanEmail = email?.trim()?.takeIf { it.isNotEmpty() && it.length <= 320 }
             if (!snapshot.exists()) {
-                val payload = mapOf(
+                val payload = hashMapOf<String, Any>(
                     "userId" to uid,
                     "darkTheme" to true,
                     "accentPalette" to UserPrefs.DEFAULT_ACCENT_PALETTE,
@@ -85,7 +86,17 @@ class UserPrefsRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanEmail != null) {
+                    payload["email"] = cleanEmail
+                }
                 docRef.set(payload).await()
+            } else if (cleanEmail != null && snapshot.getString("email") != cleanEmail) {
+                docRef.update(
+                    mapOf(
+                        "email" to cleanEmail,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

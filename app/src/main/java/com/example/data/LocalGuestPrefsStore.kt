@@ -34,7 +34,7 @@ class LocalGuestPrefsStore(context: Context) : PrefsStore {
 
     override fun observePrefs(): Flow<UserPrefs> = state.asStateFlow()
 
-    override suspend fun ensureInitialized(): Result<Unit> = Result.success(Unit)
+    override suspend fun ensureInitialized(email: String?): Result<Unit> = Result.success(Unit)
 
     override suspend fun setDarkTheme(darkTheme: Boolean): Result<Unit> {
         prefs.edit().putBoolean(KEY_DARK_THEME, darkTheme).apply()

@@ -1,0 +1,351 @@
+import 'package:material_ui/material_ui.dart';
+import '../bridge/azi_bridge.dart';
+import '../widgets/azi_svg_icons.dart';
+import '../widgets/profile_banner_view.dart';
+
+class UserProfileDetailScreen extends StatefulWidget {
+  const UserProfileDetailScreen({
+    super.key,
+    required this.bridge,
+    required this.targetUid,
+    this.initialSummary,
+  });
+
+  final AziBridgeController bridge;
+  final String targetUid;
+  final PublicProfileModel? initialSummary;
+
+  @override
+  State<UserProfileDetailScreen> createState() =>
+      _UserProfileDetailScreenState();
+}
+
+class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
+  PublicProfileModel? _profile;
+  bool _loading = true;
+  bool _busy = false;
+  String? _statusMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.initialSummary;
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    setState(() => _loading = true);
+    final detail = await widget.bridge.getUserProfileDetail(widget.targetUid);
+    if (!mounted) return;
+    setState(() {
+      if (detail != null) _profile = detail;
+      _loading = false;
+    });
+  }
+
+  void _inspectBadge(BadgeDetail badge) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          title: Row(
+            children: [
+              AziBadgeGlyph(
+                iconKey: badge.iconKey,
+                size: 26,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(badge.title)),
+            ],
+          ),
+          content: Text(badge.description),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Закрыть'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _grantPresetOrCustomBadge(PublicProfileModel target) async {
+    final badgeIdCtrl = TextEditingController();
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    String selectedIcon = 'award';
+
+    final catalog = widget.bridge.state.badgeCatalog
+        .where((b) => b.badgeId != 'admin' && !target.badges.contains(b.badgeId))
+        .toList(growable: false);
+
+    final confirm = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  MediaQuery.viewInsetsOf(ctx).bottom + 20,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Выдать значок для ${target.displayName}',
+                      style: Theme.of(ctx).textTheme.titleMedium,
+                    ),
+                    if (catalog.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: catalog
+                            .map(
+                              (preset) => ActionChip(
+                                label: Text(preset.title),
+                                onPressed: () {
+                                  badgeIdCtrl.text = preset.badgeId;
+                                  titleCtrl.text = preset.title;
+                                  descCtrl.text = preset.description;
+                                  setSheetState(
+                                    () => selectedIcon = preset.iconKey,
+                                  );
+                                },
+                              ),
+                            )
+                            .toList(growable: false),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: badgeIdCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ID значка (латиница, цифры, _)',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Название значка',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: descCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Описание / причина выдачи',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: const Text('Выдать значок'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (confirm != true || badgeIdCtrl.text.trim().isEmpty) return;
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    final err = await widget.bridge.grantBadge(
+      targetUid: target.uid,
+      badgeId: badgeIdCtrl.text.trim(),
+      title: titleCtrl.text.trim(),
+      description: descCtrl.text.trim(),
+      iconKey: selectedIcon,
+    );
+    await _reload();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusMessage = err ?? 'Значок выдан пользователю.';
+    });
+  }
+
+  Future<void> _revokeBadge(PublicProfileModel target, String badgeId) async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    final err = await widget.bridge.revokeBadge(
+      targetUid: target.uid,
+      badgeId: badgeId,
+    );
+    await _reload();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusMessage = err ?? 'Значок отозван.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final state = widget.bridge.state;
+    final p = _profile;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(p?.displayName ?? 'Профиль'),
+        actions: [
+          IconButton(
+            onPressed: _loading ? null : _reload,
+            tooltip: 'Обновить',
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: p == null && _loading
+            ? Center(child: CircularProgressIndicator(color: scheme.primary))
+            : p == null
+                ? const Center(child: Text('Профиль не найден.'))
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                    children: [
+                      ProfileHeaderCard(
+                        bridge: widget.bridge,
+                        profile: p,
+                        isOwnProfile: false,
+                        onInspectBadge: _inspectBadge,
+                      ),
+                      if (_statusMessage != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            _statusMessage!,
+                            style: textTheme.bodyMedium,
+                          ),
+                        ),
+                      ],
+                      if (state.isChiefAdmin) ...[
+                        const SizedBox(height: 18),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: scheme.outlineVariant,
+                              width: 0.9,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Администрирование значков',
+                                style: textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Доступно только главному администратору',
+                                style: textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _grantPresetOrCustomBadge(p),
+                                  icon: const Icon(Icons.add_moderator_outlined),
+                                  label: const Text('Выдать значок'),
+                                ),
+                              ),
+                              if (p.badgeDetails.isNotEmpty) ...[
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Отзыв выданных значков',
+                                  style: textTheme.labelLarge,
+                                ),
+                                const SizedBox(height: 8),
+                                ...p.badgeDetails.map(
+                                  (badge) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: scheme.surfaceContainerHigh,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          AziBadgeGlyph(
+                                            iconKey: badge.iconKey,
+                                            size: 18,
+                                            color: scheme.primary,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              badge.title,
+                                              style: textTheme.bodyMedium?.copyWith(
+                                                color: scheme.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                          if (!(p.isAdmin &&
+                                              badge.badgeId == 'admin'))
+                                            TextButton(
+                                              onPressed: _busy
+                                                  ? null
+                                                  : () => _revokeBadge(
+                                                        p,
+                                                        badge.badgeId,
+                                                      ),
+                                              child: Text(
+                                                'Отозвать',
+                                                style: TextStyle(
+                                                  color: scheme.error,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+      ),
+    );
+  }
+}

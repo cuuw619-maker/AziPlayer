@@ -2,12 +2,16 @@
   "entities": {
     "UserPrefs": {
       "title": "UserPrefs",
-      "description": "Per-user preferences, theme choice, curated accent palette, favorites, and last playback position for Azi Player.",
+      "description": "Private per-user preferences, email metadata, theme choice, curated accent palette, favorites, and last playback position.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "Firebase Auth UID of the document owner."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private email stored strictly under owner-only /users/{userId} doc (never exposed in publicProfiles)."
         },
         "darkTheme": {
           "type": "boolean",
@@ -16,7 +20,7 @@
         "accentPalette": {
           "type": "string",
           "enum": ["platinum", "champagne", "crimson", "cobalt", "emerald"],
-          "description": "Curated accent palette identifier selected in Settings."
+          "description": "Curated accent palette identifier selected in Profile settings."
         },
         "favoriteTrackKeys": {
           "type": "array",
@@ -49,6 +53,307 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Discoverable user profile excluding PII: display name, moderated nicknames, badges, listen count, and banner indicators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User-editable display name (1..64 characters)."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short profile bio (0..240 characters)."
+        },
+        "primaryNickname": {
+          "type": "string",
+          "description": "Optional approved primary nickname (4..24 chars, ^[a-zA-Z0-9_]+$)."
+        },
+        "primaryNicknameLower": {
+          "type": "string",
+          "description": "Lowercase normalized primary nickname for case-insensitive prefix search."
+        },
+        "extraNicknames": {
+          "type": "array",
+          "description": "Moderated additional nicknames (bounded array)."
+        },
+        "searchableNicknames": {
+          "type": "array",
+          "description": "Lowercase confirmed nicknames (primary + extra) for user search."
+        },
+        "badges": {
+          "type": "array",
+          "description": "Badge codes assigned to this profile (admin, listener_100, custom grants)."
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "True only for verified chief admin email leonidleon582@gmail.com."
+        },
+        "avatarUpdatedAt": {
+          "type": "integer",
+          "description": "Epoch millis cache buster when avatar binary changes."
+        },
+        "bannerKind": {
+          "type": "string",
+          "enum": ["none", "image", "video"],
+          "description": "Active banner media type."
+        },
+        "bannerUpdatedAt": {
+          "type": "integer",
+          "description": "Epoch millis cache buster when banner binary changes."
+        },
+        "bannerMimeType": {
+          "type": "string",
+          "description": "Optional MIME type of the active banner."
+        },
+        "fullListensCount": {
+          "type": "integer",
+          "description": "Completed full listens count (>=95% without forward skipping)."
+        },
+        "isDiscoverable": {
+          "type": "boolean",
+          "description": "Always true on public profiles to enforce bounded directory and search list queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on profile modification."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "extraNicknames",
+        "searchableNicknames",
+        "badges",
+        "isAdmin",
+        "bannerKind",
+        "fullListensCount",
+        "isDiscoverable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProfileBadgeGrant": {
+      "title": "ProfileBadgeGrant",
+      "description": "Rich badge record granted by the chief admin or unlocked via 100 full listens.",
+      "type": "object",
+      "properties": {
+        "badgeId": {
+          "type": "string",
+          "description": "Badge identifier matching the subcollection document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable badge title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short explanation of how the badge was earned or granted."
+        },
+        "iconKey": {
+          "type": "string",
+          "description": "Visual badge glyph preset identifier."
+        },
+        "grantedByUid": {
+          "type": "string",
+          "description": "UID of the chief admin who granted it, or owner UID for automatic listener_100 unlock."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when badge was granted."
+        }
+      },
+      "required": [
+        "badgeId",
+        "title",
+        "description",
+        "iconKey",
+        "grantedByUid",
+        "createdAt"
+      ]
+    },
+    "ProfileMedia": {
+      "title": "ProfileMedia",
+      "description": "Compressed binary avatar and banner (static image or <=5s muted H.264 video loop) stored as Firestore Blobs under 1 MiB total document size.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "avatarBytes": {
+          "type": "string",
+          "format": "byte",
+          "description": "Compressed WebP/JPEG avatar Blob (<= 180 KB)."
+        },
+        "avatarMimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/webp", "image/png"],
+          "description": "Avatar MIME type."
+        },
+        "bannerBytes": {
+          "type": "string",
+          "format": "byte",
+          "description": "Compressed photo or muted <=5s MP4 video loop Blob (<= 720 KB)."
+        },
+        "bannerKind": {
+          "type": "string",
+          "enum": ["none", "image", "video"],
+          "description": "Banner media category."
+        },
+        "bannerMimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/webp", "video/mp4"],
+          "description": "Banner MIME type."
+        },
+        "bannerWidth": {
+          "type": "integer",
+          "description": "Normalized banner width in pixels."
+        },
+        "bannerHeight": {
+          "type": "integer",
+          "description": "Normalized banner height in pixels."
+        },
+        "bannerDurationMs": {
+          "type": "integer",
+          "description": "Video banner duration in milliseconds (<= 5500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "bannerKind",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Global case-insensitive uniqueness lock mapping lowercase nickname to owning UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owning user's Firebase Auth UID."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Display-cased nickname matching document ID when lowercased."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["primary", "extra"],
+          "description": "Whether this nickname is primary or additional."
+        },
+        "approvedByUid": {
+          "type": "string",
+          "description": "UID of the chief admin who approved or claimed this nickname."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Always true while reserved to enforce bounded prefix lookup queries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of reservation."
+        }
+      },
+      "required": [
+        "uid",
+        "nickname",
+        "kind",
+        "approvedByUid",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "NicknameRequest": {
+      "title": "NicknameRequest",
+      "description": "Moderation request for claiming a primary or additional nickname.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "description": "UID of the user requesting the nickname."
+        },
+        "requesterDisplayName": {
+          "type": "string",
+          "description": "Display name snapshot of the requester."
+        },
+        "requestedNickname": {
+          "type": "string",
+          "description": "Requested nickname (4..24 chars, ^[a-zA-Z0-9_]+$)."
+        },
+        "requestedNicknameLower": {
+          "type": "string",
+          "description": "Lowercase normalized requested nickname."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["primary", "extra"],
+          "description": "Primary nickname vs additional nickname request."
+        },
+        "requestReason": {
+          "type": "string",
+          "description": "Reason provided by user (required for additional nicknames)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Moderation state."
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Mandatory reason supplied by chief admin when status is rejected."
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "description": "UID of the chief admin who reviewed the request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "requesterUid",
+        "requesterDisplayName",
+        "requestedNickname",
+        "requestedNicknameLower",
+        "kind",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -56,7 +361,37 @@
       "schema": {
         "$ref": "#/entities/UserPrefs"
       },
-      "description": "Stores private player preferences, accent palette, favorites, and playback position per authenticated user."
+      "description": "Private owner-only user preferences, email record, favorites, and playback position."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PublicProfile"
+      },
+      "description": "Publicly searchable user profiles without PII."
+    },
+    "/publicProfiles/{userId}/badges/{badgeId}": {
+      "schema": {
+        "$ref": "#/entities/ProfileBadgeGrant"
+      },
+      "description": "Granted and unlocked achievement badges for a user profile."
+    },
+    "/profileMedia/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ProfileMedia"
+      },
+      "description": "Compressed avatar and image/video banner binary Blobs for each user profile."
+    },
+    "/usernames/{nickLower}": {
+      "schema": {
+        "$ref": "#/entities/UsernameClaim"
+      },
+      "description": "Global atomic uniqueness registry for confirmed primary and additional nicknames."
+    },
+    "/nicknameRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/NicknameRequest"
+      },
+      "description": "Nickname moderation queue reviewed exclusively by the chief admin."
     }
   }
 }

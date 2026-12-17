@@ -201,13 +201,13 @@ class _ArtworkBoxState extends State<ArtworkBox> {
   }
 }
 
-/// Tactile button wrapper that smoothly expands/scales on press at 120Hz.
+/// Crisp physical press wrapper (subtle inward micro-press instead of ballooning glow).
 class AziSpringTap extends StatefulWidget {
   const AziSpringTap({
     super.key,
     required this.onTap,
     required this.child,
-    this.pressedScale = 1.12,
+    this.pressedScale = 0.95,
   });
 
   final VoidCallback? onTap;
@@ -234,151 +234,9 @@ class _AziSpringTapState extends State<AziSpringTap> {
       onPointerCancel: (_) => _setPressed(false),
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutBack,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
         child: widget.child,
-      ),
-    );
-  }
-}
-
-/// Smooth Play <-> Pause morphing button with AnimatedIcon and expanding squircle shape.
-class AziMorphPlayButton extends StatefulWidget {
-  const AziMorphPlayButton({
-    super.key,
-    required this.isPlaying,
-    required this.onTap,
-    this.compact = false,
-  });
-
-  final bool isPlaying;
-  final VoidCallback onTap;
-  final bool compact;
-
-  @override
-  State<AziMorphPlayButton> createState() => _AziMorphPlayButtonState();
-}
-
-class _AziMorphPlayButtonState extends State<AziMorphPlayButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _progress;
-  bool _pressed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-      value: widget.isPlaying ? 1.0 : 0.0,
-    );
-    _progress = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant AziMorphPlayButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isPlaying != widget.isPlaying) {
-      if (widget.isPlaying) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    if (widget.compact) {
-      const baseSize = 48.0;
-      return GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTapUp: (_) {
-          setState(() => _pressed = false);
-          widget.onTap();
-        },
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedScale(
-          scale: _pressed ? 1.14 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutBack,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            width: baseSize,
-            height: baseSize,
-            decoration: BoxDecoration(
-              color: widget.isPlaying
-                  ? scheme.primaryContainer
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(widget.isPlaying ? 15 : 24),
-            ),
-            alignment: Alignment.center,
-            child: AnimatedIcon(
-              icon: AnimatedIcons.play_pause,
-              progress: _progress,
-              size: 28,
-              color: scheme.primary,
-            ),
-          ),
-        ),
-      );
-    }
-
-    final width = _pressed
-        ? 84.0
-        : (widget.isPlaying ? 80.0 : 72.0);
-    final height = _pressed ? 76.0 : 72.0;
-    final radius = _pressed
-        ? 26.0
-        : (widget.isPlaying ? 22.0 : 36.0);
-
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        widget.onTap();
-      },
-      child: Semantics(
-        button: true,
-        label: widget.isPlaying ? 'Пауза' : 'Воспроизвести',
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutBack,
-          width: width,
-          height: height,
-          decoration: BoxDecoration(
-            color: scheme.primary,
-            borderRadius: BorderRadius.circular(radius),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.primary.withValues(alpha: _pressed ? 0.34 : 0.18),
-                blurRadius: _pressed ? 24 : 14,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: AnimatedIcon(
-            icon: AnimatedIcons.play_pause,
-            progress: _progress,
-            size: 34,
-            color: scheme.onPrimary,
-          ),
-        ),
       ),
     );
   }

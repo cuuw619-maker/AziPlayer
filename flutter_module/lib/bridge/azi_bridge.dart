@@ -12,6 +12,7 @@ class AudioTrackItem {
     required this.durationMs,
     required this.durationLabel,
     this.albumArtUri,
+    this.qualityLabel = 'AZI AUDIO',
   });
 
   final String trackKey;
@@ -21,6 +22,7 @@ class AudioTrackItem {
   final int durationMs;
   final String durationLabel;
   final String? albumArtUri;
+  final String qualityLabel;
 
   factory AudioTrackItem.fromMap(Map<Object?, Object?> map) {
     return AudioTrackItem(
@@ -31,6 +33,7 @@ class AudioTrackItem {
       durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
       durationLabel: (map['durationLabel'] as String?) ?? '0:00',
       albumArtUri: map['albumArtUri'] as String?,
+      qualityLabel: (map['qualityLabel'] as String?) ?? 'AZI AUDIO',
     );
   }
 }
@@ -44,6 +47,7 @@ class PlaybackState {
     this.shuffleEnabled = false,
     this.repeatMode = 0,
     this.hasActiveQueue = false,
+    this.disqualifiedBySkip = false,
   });
 
   final String? currentTrackKey;
@@ -53,6 +57,7 @@ class PlaybackState {
   final bool shuffleEnabled;
   final int repeatMode;
   final bool hasActiveQueue;
+  final bool disqualifiedBySkip;
 
   factory PlaybackState.fromMap(Map<Object?, Object?>? map) {
     if (map == null) return const PlaybackState();
@@ -64,15 +69,187 @@ class PlaybackState {
       shuffleEnabled: (map['shuffleEnabled'] as bool?) ?? false,
       repeatMode: (map['repeatMode'] as num?)?.toInt() ?? 0,
       hasActiveQueue: (map['hasActiveQueue'] as bool?) ?? false,
+      disqualifiedBySkip: (map['disqualifiedBySkip'] as bool?) ?? false,
     );
   }
+}
+
+class BadgeDetail {
+  const BadgeDetail({
+    required this.badgeId,
+    required this.title,
+    required this.description,
+    required this.iconKey,
+    this.grantedAtMs = 0,
+  });
+
+  final String badgeId;
+  final String title;
+  final String description;
+  final String iconKey;
+  final int grantedAtMs;
+
+  factory BadgeDetail.fromMap(Map<Object?, Object?> map) {
+    return BadgeDetail(
+      badgeId: (map['badgeId'] as String?) ?? '',
+      title: (map['title'] as String?) ?? '',
+      description: (map['description'] as String?) ?? '',
+      iconKey: (map['iconKey'] as String?) ?? 'award',
+      grantedAtMs: (map['grantedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PublicProfileModel {
+  const PublicProfileModel({
+    required this.uid,
+    required this.displayName,
+    this.bio = '',
+    this.primaryNickname,
+    this.extraNicknames = const <String>[],
+    this.badges = const <String>[],
+    this.badgeDetails = const <BadgeDetail>[],
+    this.isAdmin = false,
+    this.avatarUpdatedAt = 0,
+    this.bannerKind = 'none',
+    this.bannerUpdatedAt = 0,
+    this.bannerMimeType,
+    this.fullListensCount = 0,
+    this.avatarBytes,
+    this.bannerBytes,
+    this.hasVideoBanner = false,
+  });
+
+  final String uid;
+  final String displayName;
+  final String bio;
+  final String? primaryNickname;
+  final List<String> extraNicknames;
+  final List<String> badges;
+  final List<BadgeDetail> badgeDetails;
+  final bool isAdmin;
+  final int avatarUpdatedAt;
+  final String bannerKind; // none | image | video
+  final int bannerUpdatedAt;
+  final String? bannerMimeType;
+  final int fullListensCount;
+  final Uint8List? avatarBytes;
+  final Uint8List? bannerBytes;
+  final bool hasVideoBanner;
+
+  String get handleLabel =>
+      primaryNickname != null && primaryNickname!.isNotEmpty
+          ? '@$primaryNickname'
+          : 'Никнейм не закреплён';
+
+  factory PublicProfileModel.fromMap(Map<Object?, Object?> map) {
+    final extras = (map['extraNicknames'] as List<Object?>? ?? const [])
+        .whereType<String>()
+        .toList(growable: false);
+    final badgeIds = (map['badges'] as List<Object?>? ?? const [])
+        .whereType<String>()
+        .toList(growable: false);
+    final details = (map['badgeDetails'] as List<Object?>? ?? const [])
+        .whereType<Map<Object?, Object?>>()
+        .map(BadgeDetail.fromMap)
+        .toList(growable: false);
+
+    final rawAvatar = map['avatarBytes'];
+    final rawBanner = map['bannerBytes'];
+
+    return PublicProfileModel(
+      uid: (map['uid'] as String?) ?? '',
+      displayName: (map['displayName'] as String?) ?? 'Слушатель',
+      bio: (map['bio'] as String?) ?? '',
+      primaryNickname: map['primaryNickname'] as String?,
+      extraNicknames: extras,
+      badges: badgeIds,
+      badgeDetails: details,
+      isAdmin: (map['isAdmin'] as bool?) ?? false,
+      avatarUpdatedAt: (map['avatarUpdatedAt'] as num?)?.toInt() ?? 0,
+      bannerKind: (map['bannerKind'] as String?) ?? 'none',
+      bannerUpdatedAt: (map['bannerUpdatedAt'] as num?)?.toInt() ?? 0,
+      bannerMimeType: map['bannerMimeType'] as String?,
+      fullListensCount: (map['fullListensCount'] as num?)?.toInt() ?? 0,
+      avatarBytes: rawAvatar is Uint8List ? rawAvatar : null,
+      bannerBytes: rawBanner is Uint8List ? rawBanner : null,
+      hasVideoBanner: (map['hasVideoBanner'] as bool?) ?? false,
+    );
+  }
+}
+
+class NicknameRequestItem {
+  const NicknameRequestItem({
+    required this.id,
+    required this.requesterUid,
+    required this.requesterDisplayName,
+    required this.requestedNickname,
+    required this.kind,
+    this.requestReason = '',
+    required this.status,
+    this.rejectionReason = '',
+    this.createdAtMs = 0,
+  });
+
+  final String id;
+  final String requesterUid;
+  final String requesterDisplayName;
+  final String requestedNickname;
+  final String kind; // primary | extra
+  final String requestReason;
+  final String status; // pending | approved | rejected
+  final String rejectionReason;
+  final int createdAtMs;
+
+  factory NicknameRequestItem.fromMap(Map<Object?, Object?> map) {
+    return NicknameRequestItem(
+      id: (map['id'] as String?) ?? '',
+      requesterUid: (map['requesterUid'] as String?) ?? '',
+      requesterDisplayName: (map['requesterDisplayName'] as String?) ?? '',
+      requestedNickname: (map['requestedNickname'] as String?) ?? '',
+      kind: (map['kind'] as String?) ?? 'primary',
+      requestReason: (map['requestReason'] as String?) ?? '',
+      status: (map['status'] as String?) ?? 'pending',
+      rejectionReason: (map['rejectionReason'] as String?) ?? '',
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ArtworkColorPalette {
+  const ArtworkColorPalette({
+    required this.dominantArgb,
+    required this.deepBottomArgb,
+    required this.accentArgb,
+  });
+
+  final int dominantArgb;
+  final int deepBottomArgb;
+  final int accentArgb;
+
+  static const ArtworkColorPalette fallback = ArtworkColorPalette(
+    dominantArgb: 0xFF1A1E28,
+    deepBottomArgb: 0xFF0D0F14,
+    accentArgb: 0xFFC6CCD8,
+  );
 }
 
 class AziPlayerState {
   const AziPlayerState({
     this.authMode = 'none',
+    this.currentUid,
     this.userEmail,
+    this.isChiefAdmin = false,
     this.googleSignInAvailable = true,
+    this.profileStatus = 'none',
+    this.profileError,
+    this.isProcessingMedia = false,
+    this.lastUnlockedBadgeId,
+    this.unlockedBadgeNonce = 0,
+    this.myProfile,
+    this.myNicknameRequests = const <NicknameRequestItem>[],
+    this.adminPendingRequests = const <NicknameRequestItem>[],
+    this.badgeCatalog = const <BadgeDetail>[],
     this.darkTheme = true,
     this.accentPalette = 'platinum',
     this.sortOrder = 'title',
@@ -81,6 +258,7 @@ class AziPlayerState {
     this.searchQuery = '',
     this.favoritesOnly = false,
     this.rustLoaded = false,
+    this.volume = 0.5,
     this.favoriteTrackKeys = const <String>{},
     this.tracks = const <AudioTrackItem>[],
     this.currentTrack,
@@ -88,8 +266,19 @@ class AziPlayerState {
   });
 
   final String authMode; // 'none' | 'google' | 'guest'
+  final String? currentUid;
   final String? userEmail;
+  final bool isChiefAdmin;
   final bool googleSignInAvailable;
+  final String profileStatus; // 'none' | 'guest' | 'loading' | 'ready' | 'error'
+  final String? profileError;
+  final bool isProcessingMedia;
+  final String? lastUnlockedBadgeId;
+  final int unlockedBadgeNonce;
+  final PublicProfileModel? myProfile;
+  final List<NicknameRequestItem> myNicknameRequests;
+  final List<NicknameRequestItem> adminPendingRequests;
+  final List<BadgeDetail> badgeCatalog;
   final bool darkTheme;
   final String accentPalette;
   final String sortOrder;
@@ -98,12 +287,14 @@ class AziPlayerState {
   final String searchQuery;
   final bool favoritesOnly;
   final bool rustLoaded;
+  final double volume;
   final Set<String> favoriteTrackKeys;
   final List<AudioTrackItem> tracks;
   final AudioTrackItem? currentTrack;
   final PlaybackState playback;
 
   bool get isAuthenticated => authMode != 'none';
+  bool get isGoogleUser => authMode == 'google';
   bool get isGuest => authMode == 'guest';
 
   factory AziPlayerState.fromMap(Map<Object?, Object?> map) {
@@ -120,10 +311,40 @@ class AziPlayerState {
     final currentTrack =
         rawCurrent != null ? AudioTrackItem.fromMap(rawCurrent) : null;
 
+    final rawProfile = map['myProfile'] as Map<Object?, Object?>?;
+    final myProfile =
+        rawProfile != null ? PublicProfileModel.fromMap(rawProfile) : null;
+
+    final myReqs = (map['myNicknameRequests'] as List<Object?>? ?? const [])
+        .whereType<Map<Object?, Object?>>()
+        .map(NicknameRequestItem.fromMap)
+        .toList(growable: false);
+
+    final adminReqs = (map['adminPendingRequests'] as List<Object?>? ?? const [])
+        .whereType<Map<Object?, Object?>>()
+        .map(NicknameRequestItem.fromMap)
+        .toList(growable: false);
+
+    final catalog = (map['badgeCatalog'] as List<Object?>? ?? const [])
+        .whereType<Map<Object?, Object?>>()
+        .map(BadgeDetail.fromMap)
+        .toList(growable: false);
+
     return AziPlayerState(
       authMode: (map['authMode'] as String?) ?? 'none',
+      currentUid: map['currentUid'] as String?,
       userEmail: map['userEmail'] as String?,
+      isChiefAdmin: (map['isChiefAdmin'] as bool?) ?? false,
       googleSignInAvailable: (map['googleSignInAvailable'] as bool?) ?? true,
+      profileStatus: (map['profileStatus'] as String?) ?? 'none',
+      profileError: map['profileError'] as String?,
+      isProcessingMedia: (map['isProcessingMedia'] as bool?) ?? false,
+      lastUnlockedBadgeId: map['lastUnlockedBadgeId'] as String?,
+      unlockedBadgeNonce: (map['unlockedBadgeNonce'] as num?)?.toInt() ?? 0,
+      myProfile: myProfile,
+      myNicknameRequests: myReqs,
+      adminPendingRequests: adminReqs,
+      badgeCatalog: catalog,
       darkTheme: (map['darkTheme'] as bool?) ?? true,
       accentPalette: (map['accentPalette'] as String?) ?? 'platinum',
       sortOrder: (map['sortOrder'] as String?) ?? 'title',
@@ -132,6 +353,7 @@ class AziPlayerState {
       searchQuery: (map['searchQuery'] as String?) ?? '',
       favoritesOnly: (map['favoritesOnly'] as bool?) ?? false,
       rustLoaded: (map['rustLoaded'] as bool?) ?? false,
+      volume: (map['volume'] as num?)?.toDouble() ?? 0.5,
       favoriteTrackKeys: favs,
       tracks: tracks,
       currentTrack: currentTrack,
@@ -147,6 +369,11 @@ String formatDurationMs(int ms) {
   final minutes = totalSeconds ~/ 60;
   final seconds = totalSeconds % 60;
   return '$minutes:${seconds.toString().padLeft(2, '0')}';
+}
+
+String formatRemainingMs(int positionMs, int totalMs) {
+  final remaining = (totalMs - positionMs).clamp(0, 1 << 30);
+  return '-${formatDurationMs(remaining)}';
 }
 
 class AziBridgeController extends ChangeNotifier {
@@ -170,6 +397,8 @@ class AziBridgeController extends ChangeNotifier {
 
   final LinkedHashMap<String, Uint8List?> _artCache =
       LinkedHashMap<String, Uint8List?>();
+  final Map<String, ArtworkColorPalette> _paletteCache =
+      <String, ArtworkColorPalette>{};
   final Set<String> _missingArtKeys = <String>{};
   final Map<String, Future<Uint8List?>> _artPending =
       <String, Future<Uint8List?>>{};
@@ -191,7 +420,7 @@ class AziBridgeController extends ChangeNotifier {
         await _commands.invokeMethod<void>('attemptAutoSignIn');
       }
     } on MissingPluginException {
-      // Allows widget tests to run without a live Android host.
+      // Widget test without native host.
     } catch (_) {}
   }
 
@@ -233,11 +462,227 @@ class AziBridgeController extends ChangeNotifier {
     await _invokeVoid('signOut');
   }
 
+  Future<void> retryProfileSync() => _invokeVoid('retryProfileSync');
+
+  Future<String?> updateProfileInfo({
+    required String displayName,
+    required String bio,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'updateProfileInfo',
+        {'displayName': displayName, 'bio': bio},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка обновления профиля';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> pickProfileMedia({required String target}) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'pickProfileMedia',
+        {'target': target},
+      );
+      final status = res?['status'] as String?;
+      if (status == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось загрузить файл';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> clearProfileBanner() => _invokeVoid('clearProfileBanner');
+
+  Future<List<PublicProfileModel>> searchUsers(String query) async {
+    try {
+      final raw = await _commands.invokeListMethod<Object?>(
+        'searchUsers',
+        {'query': query},
+      );
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(PublicProfileModel.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<PublicProfileModel?> getUserProfileDetail(String uid) async {
+    try {
+      final raw = await _commands.invokeMapMethod<Object?, Object?>(
+        'getUserProfileDetail',
+        {'uid': uid},
+      );
+      if (raw == null) return null;
+      return PublicProfileModel.fromMap(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int> createVideoBannerTexture(String uid) async {
+    try {
+      final id = await _commands.invokeMethod<int>(
+        'createVideoBannerTexture',
+        {'uid': uid},
+      );
+      return id ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  Future<void> disposeVideoBannerTexture(int textureId) async {
+    if (textureId < 0) return;
+    try {
+      await _commands.invokeMethod<void>(
+        'disposeVideoBannerTexture',
+        {'textureId': textureId},
+      );
+    } catch (_) {}
+  }
+
+  Future<String?> submitNicknameRequest({
+    required String nickname,
+    required String kind,
+    String? reason,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'submitNicknameRequest',
+        {'nickname': nickname, 'kind': kind, 'reason': reason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка отправки заявки';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> cancelNicknameRequest(String requestId) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'cancelNicknameRequest',
+        {'requestId': requestId},
+      );
+    } catch (_) {}
+  }
+
+  Future<String?> claimAdminOwnNickname({
+    required String nickname,
+    required String kind,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'claimAdminOwnNickname',
+        {'nickname': nickname, 'kind': kind},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось закрепить никнейм';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> approveNicknameRequest(String requestId) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'approveNicknameRequest',
+        {'requestId': requestId},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось одобрить заявку';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> rejectNicknameRequest(
+    String requestId,
+    String rejectionReason,
+  ) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'rejectNicknameRequest',
+        {'requestId': requestId, 'rejectionReason': rejectionReason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отклонить заявку';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> grantBadge({
+    required String targetUid,
+    required String badgeId,
+    String? title,
+    String? description,
+    String? iconKey,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'grantBadge',
+        {
+          'targetUid': targetUid,
+          'badgeId': badgeId,
+          'title': title,
+          'description': description,
+          'iconKey': iconKey,
+        },
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось выдать значок';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> revokeBadge({
+    required String targetUid,
+    required String badgeId,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'revokeBadge',
+        {'targetUid': targetUid, 'badgeId': badgeId},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отозвать значок';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> ackUnlockedBadge() => _invokeVoid('ackUnlockedBadge');
+
   Future<void> requestAudioPermission() => _invokeVoid('requestAudioPermission');
 
   Future<void> refreshTracks() async {
     _missingArtKeys.clear();
     _artCache.clear();
+    _paletteCache.clear();
     await _invokeVoid('refreshTracks');
   }
 
@@ -305,6 +750,12 @@ class AziBridgeController extends ChangeNotifier {
   Future<void> toggleShuffle() => _invokeVoid('toggleShuffle');
   Future<void> cycleRepeatMode() => _invokeVoid('cycleRepeatMode');
 
+  Future<void> setVolume(double volume) async {
+    try {
+      await _commands.invokeMethod<void>('setVolume', {'volume': volume});
+    } catch (_) {}
+  }
+
   String? _cacheKeyFor(String? trackKey, String? fallbackUri) {
     if (trackKey != null && trackKey.isNotEmpty) return trackKey;
     if (fallbackUri != null && fallbackUri.isNotEmpty) return fallbackUri;
@@ -337,6 +788,35 @@ class AziBridgeController extends ChangeNotifier {
     final future = _fetchAlbumArt(key, trackKey, fallbackUri);
     _artPending[key] = future;
     return future;
+  }
+
+  Future<ArtworkColorPalette> loadAlbumArtPalette(
+    String? trackKey,
+    String? fallbackUri,
+  ) async {
+    final key = _cacheKeyFor(trackKey, fallbackUri);
+    if (key == null) return ArtworkColorPalette.fallback;
+    final cached = _paletteCache[key];
+    if (cached != null) return cached;
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'getAlbumArtPalette',
+        {'trackKey': trackKey, 'albumArtUri': fallbackUri},
+      );
+      if (res == null) return ArtworkColorPalette.fallback;
+      final pal = ArtworkColorPalette(
+        dominantArgb: (res['dominantArgb'] as num?)?.toInt() ??
+            ArtworkColorPalette.fallback.dominantArgb,
+        deepBottomArgb: (res['deepBottomArgb'] as num?)?.toInt() ??
+            ArtworkColorPalette.fallback.deepBottomArgb,
+        accentArgb: (res['accentArgb'] as num?)?.toInt() ??
+            ArtworkColorPalette.fallback.accentArgb,
+      );
+      _paletteCache[key] = pal;
+      return pal;
+    } catch (_) {
+      return ArtworkColorPalette.fallback;
+    }
   }
 
   Future<Uint8List?> _fetchAlbumArt(

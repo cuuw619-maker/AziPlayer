@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface PrefsStore {
     fun observePrefs(): Flow<UserPrefs>
-    suspend fun ensureInitialized(): Result<Unit>
+    suspend fun ensureInitialized(email: String? = null): Result<Unit>
     suspend fun setDarkTheme(darkTheme: Boolean): Result<Unit>
     suspend fun setAccentPalette(accentPalette: String): Result<Unit>
     suspend fun setFavorites(favoriteTrackKeys: List<String>): Result<Unit>

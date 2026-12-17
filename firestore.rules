@@ -10,6 +10,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isChiefAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'leonidleon582@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -19,17 +25,40 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidNickname(nick) {
+      return nick is string &&
+             nick.size() >= 4 &&
+             nick.size() <= 24 &&
+             nick.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidNicknameLower(nick) {
+      return nick is string &&
+             nick.size() >= 4 &&
+             nick.size() <= 24 &&
+             nick.matches('^[a-z0-9_]+$');
     }
 
     function isValidAccentPalette(value) {
-      return value is string && value in ['platinum', 'champagne', 'crimson', 'cobalt', 'emerald'];
+      return value is string &&
+             value in ['platinum', 'champagne', 'crimson', 'cobalt', 'emerald'];
+    }
+
+    function isValidBannerKind(value) {
+      return value is string && value in ['none', 'image', 'video'];
     }
 
     function isValidUserPrefs(data) {
       return data.userId is string &&
              data.userId.size() >= 1 &&
              data.userId.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 320)) &&
              data.darkTheme is bool &&
              (!('accentPalette' in data) || isValidAccentPalette(data.accentPalette)) &&
              data.favoriteTrackKeys is list &&
@@ -45,8 +74,121 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidPublicProfile(data) {
+      return data.uid is string &&
+             isValidId(data.uid) &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 64 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
+             (!('primaryNickname' in data) || isValidNickname(data.primaryNickname)) &&
+             (!('primaryNicknameLower' in data) || isValidNicknameLower(data.primaryNicknameLower)) &&
+             ((!('primaryNickname' in data) && !('primaryNicknameLower' in data)) ||
+              ('primaryNickname' in data && 'primaryNicknameLower' in data && data.primaryNickname.lower() == data.primaryNicknameLower)) &&
+             data.extraNicknames is list &&
+             data.extraNicknames.size() <= 500 &&
+             (data.extraNicknames.size() == 0 || isValidNickname(data.extraNicknames[0])) &&
+             data.searchableNicknames is list &&
+             data.searchableNicknames.size() <= 505 &&
+             (data.searchableNicknames.size() == 0 || isValidNicknameLower(data.searchableNicknames[0])) &&
+             data.badges is list &&
+             data.badges.size() <= 25 &&
+             (data.badges.size() == 0 || (data.badges[0] is string && data.badges[0].size() >= 1 && data.badges[0].size() <= 48)) &&
+             data.isAdmin is bool &&
+             (!('avatarUpdatedAt' in data) || (data.avatarUpdatedAt is int && data.avatarUpdatedAt >= 0)) &&
+             isValidBannerKind(data.bannerKind) &&
+             (!('bannerUpdatedAt' in data) || (data.bannerUpdatedAt is int && data.bannerUpdatedAt >= 0)) &&
+             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType.size() <= 64)) &&
+             data.fullListensCount is int &&
+             data.fullListensCount >= 0 &&
+             data.fullListensCount <= 1000000 &&
+             data.isDiscoverable is bool &&
+             data.isDiscoverable == true &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidProfileBadgeGrant(data, expectedBadgeId) {
+      return data.badgeId is string &&
+             isValidId(data.badgeId) &&
+             data.badgeId == expectedBadgeId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 64 &&
+             data.description is string &&
+             data.description.size() >= 1 &&
+             data.description.size() <= 200 &&
+             data.iconKey is string &&
+             data.iconKey.size() >= 1 &&
+             data.iconKey.size() <= 40 &&
+             data.grantedByUid is string &&
+             isValidId(data.grantedByUid) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidProfileMedia(data) {
+      return data.userId is string &&
+             isValidId(data.userId) &&
+             isValidBannerKind(data.bannerKind) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 180000)) &&
+             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png'])) &&
+             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 720000)) &&
+             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'video/mp4'])) &&
+             (!('bannerWidth' in data) || (data.bannerWidth is int && data.bannerWidth >= 0 && data.bannerWidth <= 1920)) &&
+             (!('bannerHeight' in data) || (data.bannerHeight is int && data.bannerHeight >= 0 && data.bannerHeight <= 1080)) &&
+             (!('bannerDurationMs' in data) || (data.bannerDurationMs is int && data.bannerDurationMs >= 0 && data.bannerDurationMs <= 5500)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidUsernameClaim(data, nickLower) {
+      return isValidNicknameLower(nickLower) &&
+             data.uid is string &&
+             isValidId(data.uid) &&
+             isValidNickname(data.nickname) &&
+             data.nickname.lower() == nickLower &&
+             data.kind is string &&
+             data.kind in ['primary', 'extra'] &&
+             data.approvedByUid is string &&
+             isValidId(data.approvedByUid) &&
+             data.isActive is bool &&
+             data.isActive == true &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isValidNicknameRequest(data) {
+      return data.requesterUid is string &&
+             isValidId(data.requesterUid) &&
+             data.requesterDisplayName is string &&
+             data.requesterDisplayName.size() >= 1 &&
+             data.requesterDisplayName.size() <= 64 &&
+             isValidNickname(data.requestedNickname) &&
+             isValidNicknameLower(data.requestedNicknameLower) &&
+             data.requestedNickname.lower() == data.requestedNicknameLower &&
+             data.kind is string &&
+             data.kind in ['primary', 'extra'] &&
+             (!('requestReason' in data) || (data.requestReason is string && data.requestReason.size() <= 300)) &&
+             (data.kind == 'primary' || ('requestReason' in data && data.requestReason is string && data.requestReason.size() >= 3)) &&
+             data.status is string &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (data.status != 'rejected' || ('rejectionReason' in data && data.rejectionReason is string && data.rejectionReason.size() >= 3)) &&
+             (!('reviewedByUid' in data) || isValidId(data.reviewedByUid)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // 1. Private Preferences & PII Vault
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
       allow list: if false;
 
       allow create: if isSignedIn() &&
@@ -54,7 +196,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'darkTheme', 'favoriteTrackKeys', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'createdAt', 'updatedAt']) &&
                        isValidUserPrefs(incoming());
 
       allow update: if isSignedIn() &&
@@ -68,10 +210,197 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['accentPalette', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['favoriteTrackKeys', 'updatedAt']) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['lastTrackKey', 'lastPositionMs', 'updatedAt']) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'updatedAt'])
+                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'darkTheme', 'accentPalette', 'favoriteTrackKeys', 'lastTrackKey', 'lastPositionMs', 'updatedAt'])
                        );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Discoverable Public Profiles (no PII)
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && request.query.limit <= 30;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'extraNicknames', 'searchableNicknames', 'badges', 'isAdmin', 'bannerKind', 'fullListensCount', 'isDiscoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'bio', 'primaryNickname', 'primaryNicknameLower', 'extraNicknames', 'searchableNicknames', 'badges', 'isAdmin', 'avatarUpdatedAt', 'bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'fullListensCount', 'isDiscoverable', 'createdAt', 'updatedAt']) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().fullListensCount == 0 &&
+                       (
+                         isChiefAdmin() ||
+                         (
+                           incoming().isAdmin == false &&
+                           incoming().badges.size() == 0 &&
+                           !('primaryNickname' in incoming()) &&
+                           !('primaryNicknameLower' in incoming()) &&
+                           incoming().extraNicknames.size() == 0 &&
+                           incoming().searchableNicknames.size() == 0
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isChiefAdmin() &&
+                           (userId == request.auth.uid || incoming().isAdmin == false)
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           incoming().isAdmin == existing().isAdmin &&
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['bio', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['avatarUpdatedAt', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['avatarUpdatedAt', 'bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'updatedAt']) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['fullListensCount', 'updatedAt']) &&
+                               incoming().fullListensCount == existing().fullListensCount + 1
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['fullListensCount', 'badges', 'updatedAt']) &&
+                               incoming().fullListensCount == existing().fullListensCount + 1 &&
+                               incoming().fullListensCount >= 100 &&
+                               !('listener_100' in existing().badges) &&
+                               incoming().badges.size() == existing().badges.size() + 1 &&
+                               incoming().badges.hasAll(existing().badges) &&
+                               'listener_100' in incoming().badges
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
+
+      // Badge grant details subcollection
+      match /badges/{badgeId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(badgeId);
+        allow list: if isSignedIn() && isValidId(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(badgeId) &&
+                         incoming().keys().hasAll(['badgeId', 'title', 'description', 'iconKey', 'grantedByUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['badgeId', 'title', 'description', 'iconKey', 'grantedByUid', 'createdAt']) &&
+                         isValidProfileBadgeGrant(incoming(), badgeId) &&
+                         (
+                           (
+                             isChiefAdmin() &&
+                             incoming().grantedByUid == request.auth.uid
+                           ) ||
+                           (
+                             request.auth.uid == userId &&
+                             badgeId == 'listener_100' &&
+                             incoming().grantedByUid == request.auth.uid &&
+                             getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.fullListensCount >= 100 &&
+                             'listener_100' in getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.badges
+                           )
+                         );
+
+        allow update: if isChiefAdmin() &&
+                         isValidId(userId) &&
+                         isValidId(badgeId) &&
+                         isValidProfileBadgeGrant(incoming(), badgeId) &&
+                         incoming().createdAt == existing().createdAt;
+
+        allow delete: if isChiefAdmin() && isValidId(userId) && isValidId(badgeId);
+      }
+    }
+
+    // 3. Compressed Profile Media Blobs (split from search doc)
+    match /profileMedia/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (request.auth.uid == userId || isChiefAdmin()) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'bannerKind', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'avatarBytes', 'avatarMimeType', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'createdAt', 'updatedAt']) &&
+                       isValidProfileMedia(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (request.auth.uid == userId || isChiefAdmin()) &&
+                       isValidProfileMedia(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['avatarBytes', 'avatarMimeType', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
+    }
+
+    // 4. Atomic Global Nickname Uniqueness Registry
+    match /usernames/{nickLower} {
+      allow get: if isSignedIn() && isValidNicknameLower(nickLower);
+      allow list: if isSignedIn() && request.query.limit <= 25;
+
+      allow create: if isChiefAdmin() &&
+                       isValidNicknameLower(nickLower) &&
+                       incoming().keys().hasAll(['uid', 'nickname', 'kind', 'approvedByUid', 'isActive', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'nickname', 'kind', 'approvedByUid', 'isActive', 'createdAt']) &&
+                       incoming().approvedByUid == request.auth.uid &&
+                       isValidUsernameClaim(incoming(), nickLower);
+
+      allow update: if isChiefAdmin() &&
+                       isValidNicknameLower(nickLower) &&
+                       isValidUsernameClaim(incoming(), nickLower) &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isChiefAdmin() && isValidNicknameLower(nickLower);
+    }
+
+    // 5. Nickname Moderation Queue
+    match /nicknameRequests/{requestId} {
+      allow get: if isSignedIn() &&
+                    isValidId(requestId) &&
+                    (existing().requesterUid == request.auth.uid || isChiefAdmin());
+
+      allow list: if isSignedIn() &&
+                     (isChiefAdmin() || existing().requesterUid == request.auth.uid) &&
+                     request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().requesterUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       !('rejectionReason' in incoming()) &&
+                       !('reviewedByUid' in incoming()) &&
+                       incoming().keys().hasAll(['requesterUid', 'requesterDisplayName', 'requestedNickname', 'requestedNicknameLower', 'kind', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['requesterUid', 'requesterDisplayName', 'requestedNickname', 'requestedNicknameLower', 'kind', 'requestReason', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidNicknameRequest(incoming()) &&
+                       !exists(/databases/$(database)/documents/usernames/$(incoming().requestedNicknameLower));
+
+      allow update: if isChiefAdmin() &&
+                       isValidId(requestId) &&
+                       isValidNicknameRequest(incoming()) &&
+                       existing().status == 'pending' &&
+                       incoming().requesterUid == existing().requesterUid &&
+                       incoming().requestedNickname == existing().requestedNickname &&
+                       incoming().requestedNicknameLower == existing().requestedNicknameLower &&
+                       incoming().kind == existing().kind &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().reviewedByUid == request.auth.uid &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedByUid', 'updatedAt']) &&
+                       (
+                         incoming().status == 'rejected' ||
+                         existsAfter(/databases/$(database)/documents/usernames/$(existing().requestedNicknameLower))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       ((existing().requesterUid == request.auth.uid && existing().status == 'pending') || isChiefAdmin());
     }
   }
 }

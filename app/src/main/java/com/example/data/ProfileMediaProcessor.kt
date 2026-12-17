@@ -1,0 +1,381 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+sealed class ProcessedBanner {
+    data class Photo(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val width: Int,
+        val height: Int
+    ) : ProcessedBanner()
+
+    data class VideoLoop(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val width: Int,
+        val height: Int,
+        val durationMs: Int
+    ) : ProcessedBanner()
+}
+
+data class ProcessedAvatar(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val width: Int,
+    val height: Int
+)
+
+class ProfileMediaProcessor(private val appContext: Context) {
+
+    suspend fun processAvatar(uri: Uri): Result<ProcessedAvatar> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = decodeScaledBitmap(uri, AVATAR_MAX_DIM)
+                ?: error("Не удалось открыть изображение для аватара.")
+            try {
+                val square = centerSquareBitmap(bitmap, AVATAR_MAX_DIM)
+                try {
+                    val compressed = compressBitmapWithinBudget(
+                        bitmap = square,
+                        maxBytes = MAX_AVATAR_BYTES
+                    ) ?: error("Файл аватара превышает допустимый размер после сжатия.")
+                    ProcessedAvatar(
+                        bytes = compressed.first,
+                        mimeType = compressed.second,
+                        width = square.width,
+                        height = square.height
+                    )
+                } finally {
+                    if (square !== bitmap) square.recycle()
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    suspend fun processBanner(uri: Uri): Result<ProcessedBanner> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mime = appContext.contentResolver.getType(uri)?.lowercase().orEmpty()
+            if (mime.startsWith("video/")) {
+                processVideoBanner(uri)
+            } else {
+                processPhotoBanner(uri)
+            }
+        }
+    }
+
+    private fun processPhotoBanner(uri: Uri): ProcessedBanner.Photo {
+        val bitmap = decodeScaledBitmap(uri, BANNER_PHOTO_MAX_WIDTH)
+            ?: error("Не удалось открыть изображение для баннера.")
+        return try {
+            val fitted = fitWithinBounds(bitmap, BANNER_PHOTO_MAX_WIDTH, BANNER_PHOTO_MAX_HEIGHT)
+            try {
+                val compressed = compressBitmapWithinBudget(
+                    bitmap = fitted,
+                    maxBytes = MAX_BANNER_PHOTO_BYTES
+                ) ?: error("Изображение баннера превышает допустимый лимит после сжатия.")
+                ProcessedBanner.Photo(
+                    bytes = compressed.first,
+                    mimeType = compressed.second,
+                    width = fitted.width,
+                    height = fitted.height
+                )
+            } finally {
+                if (fitted !== bitmap) fitted.recycle()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun processVideoBanner(uri: Uri): ProcessedBanner.VideoLoop {
+        val retriever = MediaMetadataRetriever()
+        val durationMs: Long
+        try {
+            retriever.setDataSource(appContext, uri)
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+
+        if (durationMs <= 0L) {
+            error("Не удалось определить длительность видео.")
+        }
+        val clippedDurationMs = durationMs.coerceAtMost(MAX_VIDEO_DURATION_MS)
+        val outDir = File(appContext.cacheDir, "banner_export").apply { mkdirs() }
+        val pass1File = File(outDir, "banner_p1_${System.currentTimeMillis()}.mp4")
+        val pass2File = File(outDir, "banner_p2_${System.currentTimeMillis()}.mp4")
+
+        try {
+            transcodeVideoPass(
+                uri = uri,
+                outputFile = pass1File,
+                endPositionMs = clippedDurationMs,
+                targetWidth = VIDEO_PASS1_WIDTH,
+                targetHeight = VIDEO_PASS1_HEIGHT,
+                bitrateBps = VIDEO_PASS1_BITRATE
+            )
+
+            var chosenFile = pass1File
+            var chosenWidth = VIDEO_PASS1_WIDTH
+            var chosenHeight = VIDEO_PASS1_HEIGHT
+
+            if (!chosenFile.exists() || chosenFile.length() > MAX_VIDEO_BYTES) {
+                transcodeVideoPass(
+                    uri = uri,
+                    outputFile = pass2File,
+                    endPositionMs = clippedDurationMs.coerceAtMost(4_000L),
+                    targetWidth = VIDEO_PASS2_WIDTH,
+                    targetHeight = VIDEO_PASS2_HEIGHT,
+                    bitrateBps = VIDEO_PASS2_BITRATE
+                )
+                chosenFile = pass2File
+                chosenWidth = VIDEO_PASS2_WIDTH
+                chosenHeight = VIDEO_PASS2_HEIGHT
+            }
+
+            if (!chosenFile.exists() || chosenFile.length() == 0L) {
+                error("Сжатие видео-баннера не создало итоговый файл.")
+            }
+            if (chosenFile.length() > MAX_VIDEO_BYTES) {
+                error("Видео слишком сложное для сжатия до 680 КБ. Выберите более короткий клип.")
+            }
+
+            val bytes = chosenFile.readBytes()
+            return ProcessedBanner.VideoLoop(
+                bytes = bytes,
+                mimeType = MimeTypes.VIDEO_H264,
+                width = chosenWidth,
+                height = chosenHeight,
+                durationMs = clippedDurationMs.toInt()
+            )
+        } finally {
+            runCatching { pass1File.delete() }
+            runCatching { pass2File.delete() }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun transcodeVideoPass(
+        uri: Uri,
+        outputFile: File,
+        endPositionMs: Long,
+        targetWidth: Int,
+        targetHeight: Int,
+        bitrateBps: Int
+    ) {
+        if (outputFile.exists()) outputFile.delete()
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { cont ->
+                val mediaItem = MediaItem.Builder()
+                    .setUri(uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(0L)
+                            .setEndPositionMs(endPositionMs)
+                            .build()
+                    )
+                    .build()
+
+                val presentation = Presentation.createForWidthAndHeight(
+                    targetWidth,
+                    targetHeight,
+                    Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                )
+                val editedItem = EditedMediaItem.Builder(mediaItem)
+                    .setRemoveAudio(true)
+                    .setEffects(Effects(emptyList(), listOf(presentation)))
+                    .build()
+
+                val encoderFactory = DefaultEncoderFactory.Builder(appContext)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder()
+                            .setBitrate(bitrateBps)
+                            .build()
+                    )
+                    .build()
+
+                var transformer: Transformer? = null
+                val listener = object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        if (cont.isActive) cont.resumeWithException(exportException)
+                    }
+                }
+
+                transformer = Transformer.Builder(appContext)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setEncoderFactory(encoderFactory)
+                    .setLooper(Looper.getMainLooper())
+                    .addListener(listener)
+                    .build()
+
+                cont.invokeOnCancellation {
+                    Handler(Looper.getMainLooper()).post {
+                        runCatching { transformer?.cancel() }
+                    }
+                }
+
+                transformer.start(editedItem, outputFile.absolutePath)
+            }
+        }
+    }
+
+    private fun decodeScaledBitmap(uri: Uri, maxDim: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return runCatching {
+                val source = ImageDecoder.createSource(appContext.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val scale = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h, 1f)
+                    if (scale < 1f) {
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        appContext.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) return null
+        var sample = 1
+        while (w / sample > maxDim * 2 || h / sample > maxDim * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return appContext.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        }
+    }
+
+    private fun centerSquareBitmap(source: Bitmap, targetMax: Int): Bitmap {
+        val side = minOf(source.width, source.height)
+        val x = ((source.width - side) / 2).coerceAtLeast(0)
+        val y = ((source.height - side) / 2).coerceAtLeast(0)
+        val cropped = if (source.width != source.height) {
+            Bitmap.createBitmap(source, x, y, side, side)
+        } else {
+            source
+        }
+        val finalSide = minOf(cropped.width, targetMax)
+        if (cropped.width == finalSide) return cropped
+        val scaled = Bitmap.createScaledBitmap(cropped, finalSide, finalSide, true)
+        if (cropped !== source) cropped.recycle()
+        return scaled
+    }
+
+    private fun fitWithinBounds(source: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        val scale = minOf(
+            maxWidth.toFloat() / source.width.coerceAtLeast(1),
+            maxHeight.toFloat() / source.height.coerceAtLeast(1),
+            1f
+        )
+        if (scale >= 0.99f) return source
+        return Bitmap.createScaledBitmap(
+            source,
+            (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    private fun compressBitmapWithinBudget(
+        bitmap: Bitmap,
+        maxBytes: Int
+    ): Pair<ByteArray, String>? {
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val mime = "image/webp"
+        for (quality in listOf(88, 76, 64, 52, 40)) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(format, quality, out)
+            val bytes = out.toByteArray()
+            if (bytes.size <= maxBytes) {
+                return bytes to mime
+            }
+        }
+        val scaled = Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * 0.72f).toInt().coerceAtLeast(1),
+            (bitmap.height * 0.72f).toInt().coerceAtLeast(1),
+            true
+        )
+        return try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            val bytes = out.toByteArray()
+            if (bytes.size <= maxBytes) bytes to "image/jpeg" else null
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+    }
+
+    companion object {
+        const val AVATAR_MAX_DIM = 512
+        const val BANNER_PHOTO_MAX_WIDTH = 1280
+        const val BANNER_PHOTO_MAX_HEIGHT = 540
+        const val MAX_AVATAR_BYTES = 175_000
+        const val MAX_BANNER_PHOTO_BYTES = 340_000
+        const val MAX_VIDEO_BYTES = 700_000L
+        const val MAX_VIDEO_DURATION_MS = 5_000L
+
+        const val VIDEO_PASS1_WIDTH = 720
+        const val VIDEO_PASS1_HEIGHT = 304
+        const val VIDEO_PASS1_BITRATE = 850_000
+
+        const val VIDEO_PASS2_WIDTH = 560
+        const val VIDEO_PASS2_HEIGHT = 240
+        const val VIDEO_PASS2_BITRATE = 520_000
+    }
+}

@@ -37,48 +37,75 @@ void main() {
     messenger.setMockMethodCallHandler(eventsChannel, null);
   });
 
-  test('formatDurationMs formats m:ss cleanly', () {
+  test('formatDurationMs and formatRemainingMs format track timers cleanly', () {
     expect(formatDurationMs(0), '0:00');
     expect(formatDurationMs(65000), '1:05');
     expect(formatDurationMs(195000), '3:15');
+    expect(formatRemainingMs(113000, 160000), '-0:47');
   });
 
-  test('AziPlayerState parses bridge map cleanly including accentPalette and sortOrder', () {
+  test('AziPlayerState parses profile, badges, admin flag, and track quality', () {
     final state = AziPlayerState.fromMap({
-      'authMode': 'guest',
+      'authMode': 'google',
+      'currentUid': 'u_1',
+      'userEmail': 'leonidleon582@gmail.com',
+      'isChiefAdmin': true,
+      'profileStatus': 'ready',
       'darkTheme': true,
       'accentPalette': 'cobalt',
       'sortOrder': 'artist',
       'hasAudioPermission': true,
       'favoriteTrackKeys': ['10'],
+      'myProfile': {
+        'uid': 'u_1',
+        'displayName': 'Leonid',
+        'primaryNickname': 'leonid_azi',
+        'extraNicknames': ['azi_boss'],
+        'badges': ['admin', 'listener_100'],
+        'badgeDetails': [
+          {
+            'badgeId': 'admin',
+            'title': 'Главный администратор',
+            'description': 'Создатель и модератор',
+            'iconKey': 'shield_crown',
+          },
+        ],
+        'isAdmin': true,
+        'bannerKind': 'none',
+        'fullListensCount': 100,
+      },
       'tracks': [
         {
           'trackKey': '10',
-          'title': 'Midnight Gold',
-          'artist': 'Azi',
-          'album': 'Obsidian',
-          'durationMs': 125000,
-          'durationLabel': '2:05',
+          'title': 'herons',
+          'artist': 'ONDA ANDAR',
+          'album': 'Тюль на лице, мишень пробита',
+          'durationMs': 160000,
+          'durationLabel': '2:40',
           'albumArtUri': null,
+          'qualityLabel': 'FLAC · 980 kbps',
         }
       ],
       'playback': {
         'currentTrackKey': '10',
         'isPlaying': true,
-        'positionMs': 15000,
-        'durationMs': 125000,
+        'positionMs': 113000,
+        'durationMs': 160000,
         'shuffleEnabled': false,
         'repeatMode': 0,
         'hasActiveQueue': true,
+        'disqualifiedBySkip': false,
       },
     });
 
     expect(state.isAuthenticated, isTrue);
-    expect(state.isGuest, isTrue);
+    expect(state.isGoogleUser, isTrue);
+    expect(state.isChiefAdmin, isTrue);
+    expect(state.myProfile?.handleLabel, '@leonid_azi');
+    expect(state.myProfile?.fullListensCount, 100);
     expect(state.accentPalette, 'cobalt');
     expect(state.sortOrder, 'artist');
-    expect(state.tracks.length, 1);
-    expect(state.tracks.first.title, 'Midnight Gold');
+    expect(state.tracks.first.qualityLabel, 'FLAC · 980 kbps');
     expect(state.favoriteTrackKeys.contains('10'), isTrue);
   });
 
@@ -102,13 +129,14 @@ void main() {
     expect(find.text('Продолжить как гость'), findsOneWidget);
   });
 
-  testWidgets('Guest Library shows Песни and Настройки bottom tabs and switches', (tester) async {
+  testWidgets('Guest Library shows Песни and Профиль bottom tabs and switches', (tester) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(commandsChannel, (call) async {
       if (call.method == 'getInitialState') {
         return <String, Object?>{
           'authMode': 'guest',
+          'profileStatus': 'guest',
           'darkTheme': true,
           'accentPalette': 'platinum',
           'sortOrder': 'title',
@@ -124,6 +152,7 @@ void main() {
               'durationMs': 180000,
               'durationLabel': '3:00',
               'albumArtUri': null,
+              'qualityLabel': 'MP3 · 320 kbps',
             }
           ],
         };
@@ -138,14 +167,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Песни'), findsWidgets);
-    expect(find.text('Настройки'), findsOneWidget);
+    expect(find.text('Профиль'), findsWidgets);
     expect(find.text('Monochrome Pulse'), findsOneWidget);
 
-    await tester.tap(find.text('Настройки'));
+    await tester.tap(find.text('Профиль').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Тема оформления'), findsOneWidget);
-    expect(find.text('Акцентный цвет'), findsOneWidget);
+    expect(find.text('Гостевой режим'), findsOneWidget);
+    expect(find.text('Оформление и библиотека'), findsOneWidget);
     expect(find.text('Платина'), findsOneWidget);
   });
 

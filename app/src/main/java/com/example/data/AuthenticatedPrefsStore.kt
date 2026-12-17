@@ -12,7 +12,8 @@ class AuthenticatedPrefsStore(
 
     override fun observePrefs(): Flow<UserPrefs> = repository.observePrefs(userId)
 
-    override suspend fun ensureInitialized(): Result<Unit> = repository.ensureInitialized(userId)
+    override suspend fun ensureInitialized(email: String?): Result<Unit> =
+        repository.ensureInitialized(userId, email)
 
     override suspend fun setDarkTheme(darkTheme: Boolean): Result<Unit> =
         repository.setDarkTheme(userId, darkTheme)
