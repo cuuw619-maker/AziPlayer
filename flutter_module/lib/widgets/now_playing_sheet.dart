@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show lerpDouble;
@@ -1351,7 +1350,8 @@ class _WordLyricToken extends StatelessWidget {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 90),
       curve: Curves.easeOutCubic,
-      transform: Matrix4.translationValues(0.0, liftY, 0.0)..scale(scale),
+      transform: Matrix4.diagonal3Values(scale, scale, 1.0)
+        ..setTranslationRaw(0.0, liftY, 0.0),
       transformAlignment: Alignment.center,
       padding: EdgeInsets.symmetric(
         horizontal: isCurrentWord ? 4 : 0,

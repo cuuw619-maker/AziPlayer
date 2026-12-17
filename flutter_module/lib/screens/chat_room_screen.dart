@@ -322,6 +322,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
           });
         }
 
+        final avatarBytes = widget.peerAvatarBytes;
+
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
@@ -335,9 +337,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: widget.peerAvatarBytes != null
+                  child: avatarBytes != null && avatarBytes.isNotEmpty
                       ? Image.memory(
-                          widget.peerAvatarBytes,
+                          avatarBytes,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
                         )
