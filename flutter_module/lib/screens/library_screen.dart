@@ -380,7 +380,7 @@ class _SongsTab extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
-        cacheExtent: 960,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(960),
         padding: const EdgeInsets.fromLTRB(12, 2, 12, 14),
         itemExtent: 76,
         itemCount: state.tracks.length,
