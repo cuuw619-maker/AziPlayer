@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "1081772135106",
+    "project_id": "gen-lang-client-0248612944",
+    "storage_bucket": "gen-lang-client-0248612944.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1081772135106:android:b4fae71d055729afba215b",
+        "android_client_info": {
+          "package_name": "com.azi.player"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1081772135106-3ueqi3u013b9dgvo6h17atg68bn2ie9r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.azi.player",
+            "certificate_hash": "838f8f0cd368180197aa72b1585ede3c845afa3d"
+          }
+        },
+        {
+          "client_id": "1081772135106-ms5j7u8ptfnrgitvo37b6og7t5j69hat.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.azi.player",
+            "certificate_hash": "d43547c5bc9252bfa43deb7d1bd9d848051fa313"
+          }
+        },
+        {
+          "client_id": "1081772135106-g0fori16gehob11lchjmk2aqsmtmsdgg.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBxVICIXvKjOUdxc3VWHYgBlowG94g93K8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1081772135106-g0fori16gehob11lchjmk2aqsmtmsdgg.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
