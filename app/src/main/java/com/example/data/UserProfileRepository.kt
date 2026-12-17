@@ -3,9 +3,11 @@ package com.example.data
 import com.example.model.BadgeCatalog
 import com.example.model.ChiefAdminConfig
 import com.example.model.NicknameRequest
+import com.example.model.PendingProfileMediaItem
 import com.example.model.ProfileBadgeGrant
 import com.example.model.ProfileMediaPayload
 import com.example.model.PublicProfile
+import com.example.model.ShortNicknameAccessRequest
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -81,13 +83,21 @@ class UserProfileRepository(
                     PublicProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
-                if (existing != null && (!existing.isAdmin || BadgeCatalog.BADGE_ADMIN !in existing.badges)) {
+                if (existing != null && (
+                        !existing.isAdmin ||
+                            !existing.verified ||
+                            !existing.shortNicknameAllowed ||
+                            BadgeCatalog.BADGE_ADMIN !in existing.badges
+                        )
+                ) {
                     val updatedBadges = (existing.badges + BadgeCatalog.BADGE_ADMIN).distinct().take(25)
                     val batch = db.batch()
                     batch.update(
                         docRef,
                         mapOf(
                             "isAdmin" to true,
+                            "verified" to true,
+                            "shortNicknameAllowed" to true,
                             "badges" to updatedBadges,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -112,7 +122,14 @@ class UserProfileRepository(
             val profile = finalSnap.toObject(
                 PublicProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ) ?: PublicProfile(id = uid, uid = uid, displayName = user.displayName ?: "Слушатель", isAdmin = isAdmin)
+            ) ?: PublicProfile(
+                id = uid,
+                uid = uid,
+                displayName = user.displayName ?: "Слушатель",
+                isAdmin = isAdmin,
+                verified = isAdmin,
+                shortNicknameAllowed = isAdmin
+            )
             Result.success(profile)
         } catch (e: CancellationException) {
             throw e
@@ -142,7 +159,9 @@ class UserProfileRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    handleFirestoreError(fsErr ?: error, OperationType.GET, docRef.path)
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsErr ?: error, OperationType.GET, docRef.path)
+                    }
                     throw error
                 }
         )
@@ -191,7 +210,6 @@ class UserProfileRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    handleFirestoreError(fsErr ?: error, OperationType.LIST, "nicknameRequests")
                     emit(emptyList())
                 }
         )
@@ -221,10 +239,122 @@ class UserProfileRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    handleFirestoreError(fsErr ?: error, OperationType.LIST, "nicknameRequests")
                     emit(emptyList())
                 }
         )
+    }
+
+    fun observeMyShortNickAccessRequests(uid: String): Flow<List<ShortNicknameAccessRequest>> = flow {
+        requireSignedInUser()
+        val query = db.collection("shortNicknameAccessRequests")
+            .whereEqualTo("requesterUid", uid)
+            .limit(20)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            ShortNicknameAccessRequest::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }.sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePendingShortNickAccessForAdmin(): Flow<List<ShortNicknameAccessRequest>> = flow {
+        val user = requireSignedInUser()
+        if (!ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)) {
+            emit(emptyList())
+            return@flow
+        }
+        val query = db.collection("shortNicknameAccessRequests")
+            .whereEqualTo("status", "pending")
+            .limit(50)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            ShortNicknameAccessRequest::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }.sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePendingProfileMediaForAdmin(): Flow<List<PendingProfileMediaItem>> = flow {
+        val user = requireSignedInUser()
+        if (!ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)) {
+            emit(emptyList())
+            return@flow
+        }
+        val query = db.collection("pendingProfileMedia")
+            .whereEqualTo("status", "pending")
+            .limit(50)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        doc.toPendingMediaItem()
+                    }.sortedBy { it.updatedAtMs }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
+    private fun DocumentSnapshot.toPendingMediaItem(): PendingProfileMediaItem? {
+        if (!exists()) return null
+        return PendingProfileMediaItem(
+            uid = getString("userId") ?: id,
+            requesterDisplayName = getString("requesterDisplayName") ?: "Слушатель",
+            hasAvatar = getBoolean("hasAvatar") == true,
+            avatarBytes = getBlob("avatarBytes")?.toBytes(),
+            avatarMimeType = getString("avatarMimeType"),
+            hasBanner = getBoolean("hasBanner") == true,
+            bannerKind = getString("bannerKind") ?: "none",
+            bannerBytes = getBlob("bannerBytes")?.toBytes(),
+            bannerMimeType = getString("bannerMimeType"),
+            bannerWidth = (getLong("bannerWidth") ?: 0L).toInt(),
+            bannerHeight = (getLong("bannerHeight") ?: 0L).toInt(),
+            bannerDurationMs = (getLong("bannerDurationMs") ?: 0L).toInt(),
+            updatedAtMs = getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    suspend fun loadOwnPendingProfileMedia(uid: String): Result<PendingProfileMediaItem?> {
+        val docRef = db.collection("pendingProfileMedia").document(uid)
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == uid || ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified))
+            val snap = docRef.get().await()
+            Result.success(snap.toPendingMediaItem())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun loadProfileMedia(uid: String): Result<ProfileMediaPayload?> {
@@ -306,7 +436,6 @@ class UserProfileRepository(
                 return Result.success(results.values.toList())
             }
 
-            // 1. Exact/array-contains match on primary & confirmed additional nicknames (single-field index)
             val exactArraySnap = db.collection("publicProfiles")
                 .whereArrayContains("searchableNicknames", cleaned)
                 .limit(20)
@@ -320,7 +449,6 @@ class UserProfileRepository(
                 results[p.uid] = p
             }
 
-            // 2. Prefix lookup on /usernames registry (single-field documentId index)
             val prefixClaimsSnap = db.collection("usernames")
                 .orderBy(FieldPath.documentId())
                 .startAt(cleaned)
@@ -342,7 +470,6 @@ class UserProfileRepository(
                 results[p.uid] = p
             }
 
-            // 3. Fallback prefix match on display name from bounded directory snapshot
             if (results.size < 20) {
                 val fallbackSnap = db.collection("publicProfiles")
                     .limit(30)
@@ -398,62 +525,121 @@ class UserProfileRepository(
         }
     }
 
-    suspend fun uploadAvatar(uid: String, avatar: ProcessedAvatar): Result<Long> {
-        val mediaRef = db.collection("profileMedia").document(uid)
+    suspend fun uploadAvatar(
+        uid: String,
+        displayName: String,
+        avatar: ProcessedAvatar
+    ): Result<Boolean> {
         val profileRef = db.collection("publicProfiles").document(uid)
         return try {
             val user = requireSignedInUser()
             check(user.uid == uid)
+            val isChiefAdmin = ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)
             val nowMs = System.currentTimeMillis()
-            val mediaSnap = mediaRef.get().await()
             val batch = db.batch()
-            if (!mediaSnap.exists()) {
+
+            if (isChiefAdmin) {
+                val mediaRef = db.collection("profileMedia").document(uid)
+                val mediaSnap = mediaRef.get().await()
+                if (!mediaSnap.exists()) {
+                    batch.set(
+                        mediaRef,
+                        mapOf(
+                            "userId" to uid,
+                            "avatarBytes" to Blob.fromBytes(avatar.bytes),
+                            "avatarMimeType" to avatar.mimeType,
+                            "bannerKind" to "none",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.update(
+                        mediaRef,
+                        mapOf(
+                            "avatarBytes" to Blob.fromBytes(avatar.bytes),
+                            "avatarMimeType" to avatar.mimeType,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.update(
+                    profileRef,
+                    mapOf(
+                        "avatarUpdatedAt" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                return Result.success(true) // applied immediately
+            }
+
+            // Regular user: upload to moderation queue; old approved profileMedia stays untouched for others
+            val pendingRef = db.collection("pendingProfileMedia").document(uid)
+            val existingPending = pendingRef.get().await()
+            val hasBannerPending = existingPending.exists() && existingPending.getBoolean("hasBanner") == true
+            val safeDisplay = displayName.trim().ifBlank { "Слушатель" }.take(64)
+
+            if (!existingPending.exists()) {
                 batch.set(
-                    mediaRef,
+                    pendingRef,
                     mapOf(
                         "userId" to uid,
+                        "requesterDisplayName" to safeDisplay,
+                        "hasAvatar" to true,
                         "avatarBytes" to Blob.fromBytes(avatar.bytes),
                         "avatarMimeType" to avatar.mimeType,
-                        "bannerKind" to "none",
+                        "hasBanner" to false,
+                        "status" to "pending",
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             } else {
                 batch.update(
-                    mediaRef,
+                    pendingRef,
                     mapOf(
+                        "requesterDisplayName" to safeDisplay,
+                        "hasAvatar" to true,
                         "avatarBytes" to Blob.fromBytes(avatar.bytes),
                         "avatarMimeType" to avatar.mimeType,
+                        "status" to "pending",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
-            batch.update(
-                profileRef,
-                mapOf(
-                    "avatarUpdatedAt" to nowMs,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+
+            val profileSnap = profileRef.get().await()
+            val profileUpdates = hashMapOf<String, Any>(
+                "hasPendingMedia" to true,
+                "pendingMediaType" to if (hasBannerPending) "both" else "avatar",
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (profileSnap.contains("pendingMediaRejectedReason")) {
+                profileUpdates["pendingMediaRejectedReason"] = FieldValue.delete()
+            }
+            batch.update(profileRef, profileUpdates)
             batch.commit().await()
-            Result.success(nowMs)
+            Result.success(false) // pending moderation
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, mediaRef.path)
+            handleFirestoreError(e, OperationType.WRITE, "pendingProfileMedia/$uid")
             Result.failure(e)
         }
     }
 
-    suspend fun uploadBanner(uid: String, banner: ProcessedBanner): Result<Long> {
-        val mediaRef = db.collection("profileMedia").document(uid)
+    suspend fun uploadBanner(
+        uid: String,
+        displayName: String,
+        banner: ProcessedBanner
+    ): Result<Boolean> {
         val profileRef = db.collection("publicProfiles").document(uid)
         return try {
             val user = requireSignedInUser()
             check(user.uid == uid)
+            val isChiefAdmin = ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)
             val nowMs = System.currentTimeMillis()
-            val mediaSnap = mediaRef.get().await()
 
             val bannerBytes: ByteArray
             val bannerKind: String
@@ -461,7 +647,6 @@ class UserProfileRepository(
             val width: Int
             val height: Int
             val durationMs: Int
-
             when (banner) {
                 is ProcessedBanner.Photo -> {
                     bannerBytes = banner.bytes
@@ -482,56 +667,117 @@ class UserProfileRepository(
             }
 
             val batch = db.batch()
-            if (!mediaSnap.exists()) {
+            if (isChiefAdmin) {
+                val mediaRef = db.collection("profileMedia").document(uid)
+                val mediaSnap = mediaRef.get().await()
+                if (!mediaSnap.exists()) {
+                    batch.set(
+                        mediaRef,
+                        mapOf(
+                            "userId" to uid,
+                            "bannerBytes" to Blob.fromBytes(bannerBytes),
+                            "bannerKind" to bannerKind,
+                            "bannerMimeType" to bannerMime,
+                            "bannerWidth" to width,
+                            "bannerHeight" to height,
+                            "bannerDurationMs" to durationMs,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.update(
+                        mediaRef,
+                        mapOf(
+                            "bannerBytes" to Blob.fromBytes(bannerBytes),
+                            "bannerKind" to bannerKind,
+                            "bannerMimeType" to bannerMime,
+                            "bannerWidth" to width,
+                            "bannerHeight" to height,
+                            "bannerDurationMs" to durationMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.update(
+                    profileRef,
+                    mapOf(
+                        "bannerKind" to bannerKind,
+                        "bannerUpdatedAt" to nowMs,
+                        "bannerMimeType" to bannerMime,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                return Result.success(true)
+            }
+
+            // Regular user: send to moderation queue
+            val pendingRef = db.collection("pendingProfileMedia").document(uid)
+            val existingPending = pendingRef.get().await()
+            val hasAvatarPending = existingPending.exists() && existingPending.getBoolean("hasAvatar") == true
+            val safeDisplay = displayName.trim().ifBlank { "Слушатель" }.take(64)
+
+            if (!existingPending.exists()) {
                 batch.set(
-                    mediaRef,
+                    pendingRef,
                     mapOf(
                         "userId" to uid,
+                        "requesterDisplayName" to safeDisplay,
+                        "hasAvatar" to false,
+                        "hasBanner" to true,
                         "bannerBytes" to Blob.fromBytes(bannerBytes),
                         "bannerKind" to bannerKind,
                         "bannerMimeType" to bannerMime,
                         "bannerWidth" to width,
                         "bannerHeight" to height,
                         "bannerDurationMs" to durationMs,
+                        "status" to "pending",
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             } else {
                 batch.update(
-                    mediaRef,
+                    pendingRef,
                     mapOf(
+                        "requesterDisplayName" to safeDisplay,
+                        "hasBanner" to true,
                         "bannerBytes" to Blob.fromBytes(bannerBytes),
                         "bannerKind" to bannerKind,
                         "bannerMimeType" to bannerMime,
                         "bannerWidth" to width,
                         "bannerHeight" to height,
                         "bannerDurationMs" to durationMs,
+                        "status" to "pending",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
-            batch.update(
-                profileRef,
-                mapOf(
-                    "bannerKind" to bannerKind,
-                    "bannerUpdatedAt" to nowMs,
-                    "bannerMimeType" to bannerMime,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+
+            val profileSnap = profileRef.get().await()
+            val profileUpdates = hashMapOf<String, Any>(
+                "hasPendingMedia" to true,
+                "pendingMediaType" to if (hasAvatarPending) "both" else "banner",
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (profileSnap.contains("pendingMediaRejectedReason")) {
+                profileUpdates["pendingMediaRejectedReason"] = FieldValue.delete()
+            }
+            batch.update(profileRef, profileUpdates)
             batch.commit().await()
-            Result.success(nowMs)
+            Result.success(false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, mediaRef.path)
+            handleFirestoreError(e, OperationType.WRITE, "pendingProfileMedia/$uid")
             Result.failure(e)
         }
     }
 
     suspend fun clearBanner(uid: String): Result<Unit> {
         val mediaRef = db.collection("profileMedia").document(uid)
+        val pendingRef = db.collection("pendingProfileMedia").document(uid)
         val profileRef = db.collection("publicProfiles").document(uid)
         return try {
             val user = requireSignedInUser()
@@ -552,6 +798,39 @@ class UserProfileRepository(
                     )
                 )
             }
+            val pendingSnap = pendingRef.get().await()
+            if (pendingSnap.exists() && pendingSnap.getBoolean("hasBanner") == true) {
+                if (pendingSnap.getBoolean("hasAvatar") == true) {
+                    batch.update(
+                        pendingRef,
+                        mapOf(
+                            "hasBanner" to false,
+                            "bannerBytes" to FieldValue.delete(),
+                            "bannerMimeType" to FieldValue.delete(),
+                            "bannerKind" to "none",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.update(
+                        profileRef,
+                        mapOf(
+                            "hasPendingMedia" to true,
+                            "pendingMediaType" to "avatar",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.delete(pendingRef)
+                    batch.update(
+                        profileRef,
+                        mapOf(
+                            "hasPendingMedia" to false,
+                            "pendingMediaType" to "none",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
             batch.update(
                 profileRef,
                 mapOf(
@@ -571,6 +850,251 @@ class UserProfileRepository(
         }
     }
 
+    suspend fun approvePendingProfileMedia(adminUser: FirebaseUser, targetUid: String): Result<Unit> {
+        if (!ChiefAdminConfig.isChiefAdminEmail(adminUser.email, adminUser.isEmailVerified)) {
+            return Result.failure(SecurityException("Только главный администратор может одобрять медиа."))
+        }
+        val pendingRef = db.collection("pendingProfileMedia").document(targetUid)
+        val mediaRef = db.collection("profileMedia").document(targetUid)
+        val profileRef = db.collection("publicProfiles").document(targetUid)
+
+        return try {
+            val pendingSnap = pendingRef.get().await()
+            if (!pendingSnap.exists()) error("Заявка на медиа уже обработана.")
+            val mediaSnap = mediaRef.get().await()
+            val profileSnap = profileRef.get().await()
+            val hasAvatar = pendingSnap.getBoolean("hasAvatar") == true && pendingSnap.getBlob("avatarBytes") != null
+            val hasBanner = pendingSnap.getBoolean("hasBanner") == true && pendingSnap.getBlob("bannerBytes") != null
+            val nowMs = System.currentTimeMillis()
+
+            val batch = db.batch()
+            if (!mediaSnap.exists()) {
+                val initMap = hashMapOf<String, Any>(
+                    "userId" to targetUid,
+                    "bannerKind" to if (hasBanner) (pendingSnap.getString("bannerKind") ?: "none") else "none",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (hasAvatar) {
+                    initMap["avatarBytes"] = pendingSnap.getBlob("avatarBytes")!!
+                    pendingSnap.getString("avatarMimeType")?.let { initMap["avatarMimeType"] = it }
+                }
+                if (hasBanner) {
+                    initMap["bannerBytes"] = pendingSnap.getBlob("bannerBytes")!!
+                    pendingSnap.getString("bannerMimeType")?.let { initMap["bannerMimeType"] = it }
+                    initMap["bannerWidth"] = (pendingSnap.getLong("bannerWidth") ?: 0L).toInt()
+                    initMap["bannerHeight"] = (pendingSnap.getLong("bannerHeight") ?: 0L).toInt()
+                    initMap["bannerDurationMs"] = (pendingSnap.getLong("bannerDurationMs") ?: 0L).toInt()
+                }
+                batch.set(mediaRef, initMap)
+            } else {
+                val updMap = hashMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (hasAvatar) {
+                    updMap["avatarBytes"] = pendingSnap.getBlob("avatarBytes")!!
+                    pendingSnap.getString("avatarMimeType")?.let { updMap["avatarMimeType"] = it }
+                }
+                if (hasBanner) {
+                    updMap["bannerBytes"] = pendingSnap.getBlob("bannerBytes")!!
+                    updMap["bannerKind"] = pendingSnap.getString("bannerKind") ?: "image"
+                    pendingSnap.getString("bannerMimeType")?.let { updMap["bannerMimeType"] = it }
+                    updMap["bannerWidth"] = (pendingSnap.getLong("bannerWidth") ?: 0L).toInt()
+                    updMap["bannerHeight"] = (pendingSnap.getLong("bannerHeight") ?: 0L).toInt()
+                    updMap["bannerDurationMs"] = (pendingSnap.getLong("bannerDurationMs") ?: 0L).toInt()
+                }
+                batch.update(mediaRef, updMap)
+            }
+
+            val profileUpdate = hashMapOf<String, Any>(
+                "hasPendingMedia" to false,
+                "pendingMediaType" to "none",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (profileSnap.contains("pendingMediaRejectedReason")) {
+                profileUpdate["pendingMediaRejectedReason"] = FieldValue.delete()
+            }
+            if (hasAvatar) {
+                profileUpdate["avatarUpdatedAt"] = nowMs
+            }
+            if (hasBanner) {
+                profileUpdate["bannerKind"] = pendingSnap.getString("bannerKind") ?: "image"
+                profileUpdate["bannerUpdatedAt"] = nowMs
+                pendingSnap.getString("bannerMimeType")?.let { profileUpdate["bannerMimeType"] = it }
+            }
+            batch.update(profileRef, profileUpdate)
+            batch.delete(pendingRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, mediaRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectPendingProfileMedia(
+        adminUser: FirebaseUser,
+        targetUid: String,
+        reasonRaw: String
+    ): Result<Unit> {
+        if (!ChiefAdminConfig.isChiefAdminEmail(adminUser.email, adminUser.isEmailVerified)) {
+            return Result.failure(SecurityException("Только главный администратор может отклонять медиа."))
+        }
+        val cleanReason = reasonRaw.trim().take(300)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Укажите причину отклонения (от 3 символов)."))
+        }
+        val pendingRef = db.collection("pendingProfileMedia").document(targetUid)
+        val profileRef = db.collection("publicProfiles").document(targetUid)
+        return try {
+            val batch = db.batch()
+            batch.update(
+                profileRef,
+                mapOf(
+                    "hasPendingMedia" to false,
+                    "pendingMediaType" to "none",
+                    "pendingMediaRejectedReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.delete(pendingRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, profileRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitShortNicknameAccessRequest(
+        user: FirebaseUser,
+        displayName: String,
+        reasonRaw: String
+    ): Result<Unit> {
+        val cleanReason = reasonRaw.trim().take(300)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Опишите причину запроса доступа к коротким никнеймам (от 3 символов)."))
+        }
+        return try {
+            val profileSnap = db.collection("publicProfiles").document(user.uid).get().await()
+            val profile = profileSnap.toObject(
+                PublicProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            if (profile?.shortNicknameAllowed == true || profile?.isAdmin == true) {
+                return Result.failure(IllegalStateException("Доступ к коротким никнеймам (3+ символов) уже открыт."))
+            }
+            val ref = db.collection("shortNicknameAccessRequests").document()
+            ref.set(
+                mapOf(
+                    "requesterUid" to user.uid,
+                    "requesterDisplayName" to displayName.trim().ifBlank { "Слушатель" }.take(64),
+                    "reason" to cleanReason,
+                    "status" to "pending",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "shortNicknameAccessRequests")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelShortNickAccessRequest(uid: String, requestId: String): Result<Unit> {
+        val ref = db.collection("shortNicknameAccessRequests").document(requestId)
+        return try {
+            requireSignedInUser()
+            val snap = ref.get().await()
+            if (snap.exists() && snap.getString("requesterUid") == uid) {
+                ref.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approveShortNickAccessRequest(adminUser: FirebaseUser, requestId: String): Result<Unit> {
+        if (!ChiefAdminConfig.isChiefAdminEmail(adminUser.email, adminUser.isEmailVerified)) {
+            return Result.failure(SecurityException("Только главный администратор может одобрять доступ."))
+        }
+        val reqRef = db.collection("shortNicknameAccessRequests").document(requestId)
+        return try {
+            val snap = reqRef.get().await()
+            val req = snap.toObject(
+                ShortNicknameAccessRequest::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: error("Заявка не найдена.")
+            if (req.status != "pending") error("Заявка уже обработана.")
+
+            val profileRef = db.collection("publicProfiles").document(req.requesterUid)
+            val batch = db.batch()
+            batch.update(
+                profileRef,
+                mapOf(
+                    "shortNicknameAllowed" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                reqRef,
+                mapOf(
+                    "status" to "approved",
+                    "reviewedByUid" to adminUser.uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectShortNickAccessRequest(
+        adminUser: FirebaseUser,
+        requestId: String,
+        reasonRaw: String
+    ): Result<Unit> {
+        if (!ChiefAdminConfig.isChiefAdminEmail(adminUser.email, adminUser.isEmailVerified)) {
+            return Result.failure(SecurityException("Только главный администратор может отклонять заявки."))
+        }
+        val cleanReason = reasonRaw.trim().take(300)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Укажите причину отказа (от 3 символов)."))
+        }
+        val reqRef = db.collection("shortNicknameAccessRequests").document(requestId)
+        return try {
+            reqRef.update(
+                mapOf(
+                    "status" to "rejected",
+                    "rejectionReason" to cleanReason,
+                    "reviewedByUid" to adminUser.uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitNicknameRequest(
         user: FirebaseUser,
         requesterDisplayName: String,
@@ -579,11 +1103,6 @@ class UserProfileRepository(
         reasonRaw: String?
     ): Result<Unit> {
         val nickname = nicknameRaw.trim().removePrefix("@")
-        if (!ChiefAdminConfig.isValidNickname(nickname)) {
-            return Result.failure(
-                IllegalArgumentException("Никнейм должен содержать от 4 до 24 латинских букв, цифр или _.")
-            )
-        }
         val safeKind = if (kind == "extra") "extra" else "primary"
         val cleanReason = reasonRaw?.trim().orEmpty()
         if (safeKind == "extra" && cleanReason.length < 3) {
@@ -594,6 +1113,32 @@ class UserProfileRepository(
         val lower = nickname.lowercase()
 
         return try {
+            val profileSnap = db.collection("publicProfiles").document(user.uid).get().await()
+            val profile = profileSnap.toObject(
+                PublicProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            val isAdmin = ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified) ||
+                profile?.isAdmin == true
+            val shortAllowed = profile?.shortNicknameAllowed == true || isAdmin
+
+            val validationError = ChiefAdminConfig.validateNicknameForUser(
+                nickname = nickname,
+                isChiefAdmin = isAdmin,
+                shortNicknameAllowed = shortAllowed
+            )
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
+            }
+
+            if (safeKind == "extra" && !isAdmin &&
+                (profile?.extraNicknames?.size ?: 0) >= ChiefAdminConfig.MAX_EXTRA_NICKNAMES_REGULAR
+            ) {
+                return Result.failure(
+                    IllegalStateException("Достигнут лимит: максимум ${ChiefAdminConfig.MAX_EXTRA_NICKNAMES_REGULAR} дополнительных никнеймов.")
+                )
+            }
+
             val claimSnap = db.collection("usernames").document(lower).get().await()
             if (claimSnap.exists()) {
                 return Result.failure(IllegalStateException("Никнейм @$nickname уже занят."))
@@ -648,8 +1193,13 @@ class UserProfileRepository(
             return Result.failure(SecurityException("Только главный администратор может напрямую закреплять никнеймы."))
         }
         val nickname = nicknameRaw.trim().removePrefix("@")
-        if (!ChiefAdminConfig.isValidNickname(nickname)) {
-            return Result.failure(IllegalArgumentException("Допустимы 4–24 символа: латиница, цифры, _."))
+        val validationError = ChiefAdminConfig.validateNicknameForUser(
+            nickname = nickname,
+            isChiefAdmin = true,
+            shortNicknameAllowed = true
+        )
+        if (validationError != null) {
+            return Result.failure(IllegalArgumentException(validationError))
         }
         val lower = nickname.lowercase()
         val safeKind = if (kind == "extra") "extra" else "primary"
@@ -722,9 +1272,7 @@ class UserProfileRepository(
                 NicknameRequest::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             ) ?: error("Заявка не найдена.")
-            if (req.status != "pending") {
-                error("Заявка уже обработана.")
-            }
+            if (req.status != "pending") error("Заявка уже обработана.")
             val claimRef = db.collection("usernames").document(req.requestedNicknameLower)
             if (claimRef.get().await().exists()) {
                 error("Никнейм @${req.requestedNickname} уже занят другим пользователем.")
@@ -735,6 +1283,12 @@ class UserProfileRepository(
                 PublicProfile::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
             ) ?: error("Профиль пользователя не найден.")
+
+            if (req.kind == "extra" && !targetProfile.isAdmin &&
+                targetProfile.extraNicknames.size >= ChiefAdminConfig.MAX_EXTRA_NICKNAMES_REGULAR
+            ) {
+                error("У пользователя уже ${ChiefAdminConfig.MAX_EXTRA_NICKNAMES_REGULAR} дополнительных никнеймов.")
+            }
 
             val batch = db.batch()
             batch.set(
@@ -760,7 +1314,8 @@ class UserProfileRepository(
                     )
                 )
             } else {
-                val extras = (targetProfile.extraNicknames + req.requestedNickname).distinct().take(500)
+                val maxExtras = if (targetProfile.isAdmin) 500 else ChiefAdminConfig.MAX_EXTRA_NICKNAMES_REGULAR
+                val extras = (targetProfile.extraNicknames + req.requestedNickname).distinct().take(maxExtras)
                 val searchable = (listOfNotNull(targetProfile.primaryNicknameLower) + extras.map { it.lowercase() }).distinct()
                 batch.update(
                     profileRef,
@@ -816,6 +1371,31 @@ class UserProfileRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserVerified(
+        adminUser: FirebaseUser,
+        targetUid: String,
+        verified: Boolean
+    ): Result<Unit> {
+        if (!ChiefAdminConfig.isChiefAdminEmail(adminUser.email, adminUser.isEmailVerified)) {
+            return Result.failure(SecurityException("Только главный администратор может управлять галочкой верификации."))
+        }
+        val profileRef = db.collection("publicProfiles").document(targetUid)
+        return try {
+            profileRef.update(
+                mapOf(
+                    "verified" to verified,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, profileRef.path)
             Result.failure(e)
         }
     }
@@ -914,10 +1494,6 @@ class UserProfileRepository(
         }
     }
 
-    /**
-     * Records one genuine full track listen (>=95% without forward scrub).
-     * Returns the newly unlocked badge ID ("listener_100") if this increment crossed 100.
-     */
     suspend fun recordFullListen(uid: String): Result<String?> {
         val profileRef = db.collection("publicProfiles").document(uid)
         return try {

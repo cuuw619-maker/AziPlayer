@@ -34,18 +34,44 @@ class MainActivity : FlutterActivity() {
 
     private fun launchSystemMediaPicker(target: String, allowVideo: Boolean) {
         pendingMediaTarget = target
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                if (!allowVideo) {
-                    type = "image/*"
+        val intent = when {
+            target == "custom_emoji" -> {
+                // Allow static photos, animated GIFs, and short clips via Photo Picker / Document Picker
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4", "video/*")
+                    )
                 }
             }
-        } else {
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = if (allowVideo) "*/*" else "image/*"
-                if (allowVideo) {
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            target == "chat_video" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                        type = "video/*"
+                    }
+                } else {
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "video/*"
+                    }
+                }
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                    if (!allowVideo) {
+                        type = "image/*"
+                    }
+                }
+            }
+            else -> {
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (allowVideo) "*/*" else "image/*"
+                    if (allowVideo) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                    }
                 }
             }
         }
@@ -77,15 +103,22 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == AziFlutterBridge.REQ_AUDIO_PERMISSION) {
-            val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Manifest.permission.READ_MEDIA_AUDIO
-            } else {
-                Manifest.permission.READ_EXTERNAL_STORAGE
+        when (requestCode) {
+            AziFlutterBridge.REQ_AUDIO_PERMISSION -> {
+                val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_AUDIO
+                } else {
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                }
+                val idx = permissions.indexOf(audioPerm)
+                val granted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
+                bridge?.onAudioPermissionResult(granted)
             }
-            val idx = permissions.indexOf(audioPerm)
-            val granted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
-            bridge?.onAudioPermissionResult(granted)
+            AziFlutterBridge.REQ_RECORD_AUDIO_PERMISSION -> {
+                val idx = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+                val granted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
+                bridge?.onRecordAudioPermissionResult(granted)
+            }
         }
     }
 

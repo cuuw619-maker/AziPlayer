@@ -94,6 +94,15 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
     final p = widget.profile;
     final progressTo100 = (p.fullListensCount / 100.0).clamp(0.0, 1.0);
 
+    // Owner previews their pending avatar/banner; everyone else sees approved media
+    final showPendingPreview = widget.isOwnProfile && p.hasPendingMedia;
+    final effectiveAvatarBytes =
+        (showPendingPreview &&
+                p.pendingAvatarBytes != null &&
+                p.pendingAvatarBytes!.isNotEmpty)
+            ? p.pendingAvatarBytes
+            : p.avatarBytes;
+
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainer,
@@ -110,12 +119,52 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                // Banner layer (Video Loop / Image / Architectural Base)
+                // Banner layer (Pending Preview / Video Loop / Image / Architectural Base)
                 SizedBox(
                   height: 152,
                   width: double.infinity,
-                  child: _buildBannerSurface(scheme),
+                  child: _buildBannerSurface(scheme, showPendingPreview),
                 ),
+
+                // Owner pending-review status pill on banner
+                if (showPendingPreview)
+                  Positioned(
+                    left: 12,
+                    top: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0xFFF2B94B).withValues(alpha: 0.8),
+                          width: 0.9,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.hourglass_top_rounded,
+                            size: 14,
+                            color: Color(0xFFF2B94B),
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'На проверке у администратора',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
 
                 // Edit banner trigger overlay
                 if (widget.isOwnProfile)
@@ -125,7 +174,8 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (p.bannerKind != 'none' && widget.onClearBanner != null)
+                        if (p.bannerKind != 'none' &&
+                            widget.onClearBanner != null)
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: _BannerActionPill(
@@ -180,66 +230,70 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                 Positioned(
                   left: 18,
                   bottom: 0,
-                  child: GestureDetector(
-                    onTap: widget.isOwnProfile && !widget.isProcessingMedia
-                        ? widget.onPickAvatar
-                        : null,
-                    child: Stack(
-                      children: [
-                        Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHigh,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: scheme.surfaceContainer,
-                              width: 4,
+                  child: Semantics(
+                    button: widget.isOwnProfile,
+                    label: widget.isOwnProfile ? 'Изменить аватар' : 'Аватар',
+                    child: GestureDetector(
+                      onTap: widget.isOwnProfile && !widget.isProcessingMedia
+                          ? widget.onPickAvatar
+                          : null,
+                      child: Stack(
+                        children: [
+                          Container(
+                            width: 80,
+                            height: 80,
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: scheme.surfaceContainer,
+                                width: 4,
+                              ),
                             ),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: p.avatarBytes != null &&
-                                  p.avatarBytes!.isNotEmpty
-                              ? Image.memory(
-                                  p.avatarBytes!,
-                                  fit: BoxFit.cover,
-                                  gaplessPlayback: true,
-                                )
-                              : Center(
-                                  child: Text(
-                                    p.displayName.isNotEmpty
-                                        ? p.displayName[0].toUpperCase()
-                                        : 'A',
-                                    style: textTheme.headlineSmall?.copyWith(
-                                      color: scheme.primary,
+                            clipBehavior: Clip.antiAlias,
+                            child: effectiveAvatarBytes != null &&
+                                    effectiveAvatarBytes.isNotEmpty
+                                ? Image.memory(
+                                    effectiveAvatarBytes,
+                                    fit: BoxFit.cover,
+                                    gaplessPlayback: true,
+                                  )
+                                : Center(
+                                    child: Text(
+                                      p.displayName.isNotEmpty
+                                          ? p.displayName[0].toUpperCase()
+                                          : 'A',
+                                      style: textTheme.headlineSmall?.copyWith(
+                                        color: scheme.primary,
+                                      ),
                                     ),
                                   ),
+                          ),
+                          if (widget.isOwnProfile)
+                            Positioned(
+                              right: 0,
+                              bottom: 0,
+                              child: Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: scheme.primary,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: scheme.surfaceContainer,
+                                    width: 2,
+                                  ),
                                 ),
-                        ),
-                        if (widget.isOwnProfile)
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: scheme.primary,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: scheme.surfaceContainer,
-                                  width: 2,
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  Icons.photo_camera_outlined,
+                                  size: 14,
+                                  color: scheme.onPrimary,
                                 ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                Icons.photo_camera_outlined,
-                                size: 14,
-                                color: scheme.onPrimary,
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -252,7 +306,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                     child: OutlinedButton.icon(
                       onPressed: widget.onEditProfileInfo,
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 36),
+                        minimumSize: const Size(48, 40),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 6,
@@ -266,12 +320,28 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
             ),
           ),
 
-          // Name, Handles, Role, Bio
+          // Name, Inline SVG Verification + Admin Icons, Handles, Extra Nicknames Below, Bio
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.isOwnProfile &&
+                    p.pendingMediaRejectedReason.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      'Медиа отклонено: ${p.pendingMediaRejectedReason}',
+                      style: textTheme.bodySmall?.copyWith(color: scheme.error),
+                    ),
+                  ),
+                ],
                 Row(
                   children: [
                     Flexible(
@@ -282,64 +352,55 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                         style: textTheme.headlineSmall,
                       ),
                     ),
-                    if (p.isAdmin) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          'ADMIN',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onPrimaryContainer,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ),
-                    ],
+                    AziProfileInlineIcons(
+                      verified: p.verified,
+                      isAdmin: p.isAdmin,
+                      badgeDetails: p.badgeDetails,
+                      iconSize: 20,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  p.handleLabel,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: p.primaryNickname != null
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        p.handleLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: p.primaryNickname != null
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (p.primaryNickname != null)
+                      AziProfileInlineIcons(
+                        verified: p.verified,
+                        isAdmin: p.isAdmin,
+                        badgeDetails: const [],
+                        iconSize: 15,
+                      ),
+                  ],
                 ),
 
+                // Extra nicknames rendered directly below primary nickname in slightly smaller font
                 if (p.extraNicknames.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                  const SizedBox(height: 3),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: p.extraNicknames
                         .map(
-                          (nick) => Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: scheme.outlineVariant,
-                                width: 0.8,
-                              ),
-                            ),
+                          (nick) => Padding(
+                            padding: const EdgeInsets.only(top: 1.5),
                             child: Text(
                               '@$nick',
-                              style: textTheme.labelMedium?.copyWith(
-                                color: scheme.onSurface,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontSize: 12.5,
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
@@ -438,8 +499,37 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
     );
   }
 
-  Widget _buildBannerSurface(ColorScheme scheme) {
+  Widget _buildBannerSurface(ColorScheme scheme, bool showPendingPreview) {
     final p = widget.profile;
+    if (showPendingPreview) {
+      if (p.pendingBannerKind == 'image' &&
+          p.pendingBannerBytes != null &&
+          p.pendingBannerBytes!.isNotEmpty) {
+        return Image.memory(
+          p.pendingBannerBytes!,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
+      }
+      if (p.pendingBannerKind == 'video') {
+        return DecoratedBox(
+          decoration: BoxDecoration(color: scheme.surfaceContainerHighest),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.videocam_rounded, size: 32, color: scheme.primary),
+                const SizedBox(height: 4),
+                const Text(
+                  'Видео-баннер на проверке',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
     if (p.bannerKind == 'video' && _videoTextureId >= 0) {
       return ClipRect(
         child: FittedBox(
@@ -503,7 +593,7 @@ class _BannerActionPill extends StatelessWidget {
           onTap: onTap,
           child: SizedBox(
             width: 48,
-            height: 40,
+            height: 48,
             child: Center(
               child: Icon(icon, size: 18, color: Colors.white),
             ),

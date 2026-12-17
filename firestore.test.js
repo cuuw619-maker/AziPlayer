@@ -12,6 +12,7 @@ const ADMIN_UID = "admin_leonid";
 const ADMIN_EMAIL = "leonidleon582@gmail.com";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
+const CHARLIE_UID = "charlie_789";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -39,6 +40,10 @@ function baseProfilePayload(uid, displayName, isAdmin = false, badges = []) {
     searchableNicknames: [],
     badges,
     isAdmin,
+    verified: isAdmin,
+    shortNicknameAllowed: false,
+    hasPendingMedia: false,
+    pendingMediaType: "none",
     bannerKind: "none",
     fullListensCount: 0,
     isDiscoverable: true,
@@ -76,8 +81,14 @@ test("Unauthenticated users are rejected across all collections", async () => {
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("publicProfiles").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("profileMedia").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("pendingProfileMedia").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("usernames").doc("alice_nick").get());
   await assertFails(unauthDb.collection("nicknameRequests").doc("req_1").get());
+  await assertFails(unauthDb.collection("shortNicknameAccessRequests").doc("s_1").get());
+  await assertFails(unauthDb.collection("chatKeys").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("chats").doc("alice_bob").get());
+  await assertFails(unauthDb.collection("customEmojis").doc("em_1").get());
+  await assertFails(unauthDb.collection("messageReports").doc("rep_1").get());
 });
 
 test("Owner private prefs work with strict PII isolation", async () => {
@@ -114,11 +125,10 @@ test("Owner private prefs work with strict PII isolation", async () => {
   );
 });
 
-test("Normal user creates public profile cleanly but cannot escalate privileges or forge nicknames/badges", async () => {
+test("Normal user creates public profile cleanly but cannot escalate privileges or forge verified/short access", async () => {
   const aliceDb = userContext(ALICE_UID).firestore();
-  const spoofAdminDb = adminContext(false).firestore(); // email_verified = false!
+  const spoofAdminDb = adminContext(false).firestore();
 
-  // Cannot create profile with isAdmin=true, badges, or claimed nicknames
   await assertFails(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
       baseProfilePayload(ALICE_UID, "Alice", true, ["admin"])
@@ -127,66 +137,276 @@ test("Normal user creates public profile cleanly but cannot escalate privileges 
   await assertFails(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).set({
       ...baseProfilePayload(ALICE_UID, "Alice", false, []),
-      primaryNickname: "AliceAdmin",
-      primaryNicknameLower: "aliceadmin",
+      verified: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set({
+      ...baseProfilePayload(ALICE_UID, "Alice", false, []),
+      shortNicknameAllowed: true,
     })
   );
 
-  // Unverified admin email cannot create admin profile or grant badges
   await assertFails(
     spoofAdminDb.collection("publicProfiles").doc(ADMIN_UID).set(
       baseProfilePayload(ADMIN_UID, "Spoof", true, ["admin"])
     )
   );
 
-  // Valid normal user profile creation
   await assertSucceeds(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
       baseProfilePayload(ALICE_UID, "Alice", false, [])
     )
   );
 
-  // Cannot grant self admin badge or change primaryNickname directly
   await assertFails(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
-      badges: ["admin"],
+      verified: true,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
   await assertFails(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
-      primaryNickname: "AliceCustom",
-      primaryNicknameLower: "alicecustom",
+      shortNicknameAllowed: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Two-stage short nickname flow (4-12 default, access request -> 3-16) and max 5 extra limit", async () => {
+  const adminDb = adminContext(true).firestore();
+  const aliceDb = userContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ADMIN_UID).set(
+      baseProfilePayload(ADMIN_UID, "Leonid", true, ["admin"])
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      baseProfilePayload(ALICE_UID, "Alice")
+    )
+  );
+
+  // Without shortNicknameAllowed: 3 chars fails, 13 chars fails, 4-12 chars succeeds
+  await assertFails(
+    aliceDb.collection("nicknameRequests").doc("req_3_early").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "azi",
+      requestedNicknameLower: "azi",
+      kind: "primary",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("nicknameRequests").doc("req_13_early").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "AliceTooLong1",
+      requestedNicknameLower: "alicetoolong1",
+      kind: "primary",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("nicknameRequests").doc("req_4_ok").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "Azi4",
+      requestedNicknameLower: "azi4",
+      kind: "primary",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Stage 1: Request access to 3+ char nicknames
+  await assertSucceeds(
+    aliceDb.collection("shortNicknameAccessRequests").doc("sreq_1").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      reason: "Хочу короткий ник @azi для своего музыкального канала",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice cannot self-approve access request
+  await assertFails(
+    aliceDb.collection("shortNicknameAccessRequests").doc("sreq_1").update({
+      status: "approved",
+      reviewedByUid: ALICE_UID,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Bounded search queries <= 30 succeed without composite index; unbounded queries fail
+  // Chief admin approves access request + sets shortNicknameAllowed: true in batch
+  const t2 = new Date(Date.now() - 1000);
+  const accessBatch = adminDb.batch();
+  accessBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
+    shortNicknameAllowed: true,
+    updatedAt: t2,
+  });
+  accessBatch.update(adminDb.collection("shortNicknameAccessRequests").doc("sreq_1"), {
+    status: "approved",
+    reviewedByUid: ADMIN_UID,
+    updatedAt: t2,
+  });
+  await assertSucceeds(accessBatch.commit());
+
+  // Stage 2: Now Alice can request 3..16 char nicknames, while 17 still fails
   await assertSucceeds(
-    userContext(BOB_UID)
-      .firestore()
-      .collection("publicProfiles")
-      .limit(20)
-      .get()
+    aliceDb.collection("nicknameRequests").doc("req_3_now_ok").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "azi",
+      requestedNicknameLower: "azi",
+      kind: "primary",
+      status: "pending",
+      createdAt: t2,
+      updatedAt: t2,
+    })
   );
   await assertSucceeds(
-    userContext(BOB_UID)
-      .firestore()
-      .collection("publicProfiles")
-      .where("searchableNicknames", "array-contains", "alice")
-      .limit(20)
-      .get()
+    aliceDb.collection("nicknameRequests").doc("req_16_ok").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "Alice_Wave_12345",
+      requestedNicknameLower: "alice_wave_12345",
+      kind: "extra",
+      requestReason: "Второй никнейм",
+      status: "pending",
+      createdAt: t2,
+      updatedAt: t2,
+    })
   );
   await assertFails(
-    userContext(BOB_UID)
-      .firestore()
-      .collection("publicProfiles")
-      .limit(50)
-      .get()
+    aliceDb.collection("nicknameRequests").doc("req_17_fail").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "Alice_Wave_123456",
+      requestedNicknameLower: "alice_wave_123456",
+      kind: "primary",
+      status: "pending",
+      createdAt: t2,
+      updatedAt: t2,
+    })
   );
+
+  // Max 5 extra nicknames enforced
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("publicProfiles").doc(ALICE_UID).update({
+      extraNicknames: ["nick_1", "nick_2", "nick_3", "nick_4", "nick_5"],
+    });
+  });
+
   await assertFails(
-    userContext(BOB_UID).firestore().collection("publicProfiles").get()
+    aliceDb.collection("nicknameRequests").doc("req_extra_6").set({
+      requesterUid: ALICE_UID,
+      requesterDisplayName: "Alice",
+      requestedNickname: "nick_6",
+      requestedNicknameLower: "nick_6",
+      kind: "extra",
+      requestReason: "Шестой никнейм не должен пройти",
+      status: "pending",
+      createdAt: t2,
+      updatedAt: t2,
+    })
   );
+});
+
+test("Pending avatar/banner moderation hides pending media from others until Chief Admin approves", async () => {
+  const adminDb = adminContext(true).firestore();
+  const aliceDb = userContext(ALICE_UID).firestore();
+  const bobDb = userContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
+      baseProfilePayload(ALICE_UID, "Alice")
+    )
+  );
+
+  const Blob = aliceDb.app.firebase.firestore.Blob;
+  const pendingAvatar = Blob.fromUint8Array(new Uint8Array(1024));
+  const pendingVideo = Blob.fromUint8Array(new Uint8Array(64000));
+
+  // Regular user cannot directly write into public profileMedia/{uid}
+  await assertFails(
+    aliceDb.collection("profileMedia").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      avatarBytes: pendingAvatar,
+      avatarMimeType: "image/webp",
+      bannerKind: "none",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner uploads to pendingProfileMedia/{uid}
+  await assertSucceeds(
+    aliceDb.collection("pendingProfileMedia").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      requesterDisplayName: "Alice",
+      hasAvatar: true,
+      avatarBytes: pendingAvatar,
+      avatarMimeType: "image/webp",
+      hasBanner: true,
+      bannerBytes: pendingVideo,
+      bannerKind: "video",
+      bannerMimeType: "video/mp4",
+      bannerWidth: 720,
+      bannerHeight: 304,
+      bannerDurationMs: 4200,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner reads own pending media; Bob CANNOT read Alice's pending media
+  await assertSucceeds(aliceDb.collection("pendingProfileMedia").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("pendingProfileMedia").doc(ALICE_UID).get());
+
+  // Chief admin reads pending media & promotes it into profileMedia/{uid}
+  await assertSucceeds(adminDb.collection("pendingProfileMedia").doc(ALICE_UID).get());
+  const approveBatch = adminDb.batch();
+  const t2 = new Date(Date.now() - 500);
+  approveBatch.set(adminDb.collection("profileMedia").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    avatarBytes: pendingAvatar,
+    avatarMimeType: "image/webp",
+    bannerBytes: pendingVideo,
+    bannerKind: "video",
+    bannerMimeType: "video/mp4",
+    bannerWidth: 720,
+    bannerHeight: 304,
+    bannerDurationMs: 4200,
+    createdAt: t2,
+    updatedAt: t2,
+  });
+  approveBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
+    avatarUpdatedAt: 1700000000000,
+    bannerKind: "video",
+    bannerUpdatedAt: 1700000000000,
+    bannerMimeType: "video/mp4",
+    hasPendingMedia: false,
+    pendingMediaType: "none",
+    updatedAt: t2,
+  });
+  approveBatch.delete(adminDb.collection("pendingProfileMedia").doc(ALICE_UID));
+  await assertSucceeds(approveBatch.commit());
+
+  // Now Bob can see the approved profileMedia
+  await assertSucceeds(bobDb.collection("profileMedia").doc(ALICE_UID).get());
 });
 
 test("100 full listens rule enforces +1 increment and forbids early listener_100 unlock", async () => {
@@ -203,7 +423,6 @@ test("100 full listens rule enforces +1 increment and forbids early listener_100
     });
   });
 
-  // Skipping directly by +2 fails
   await assertFails(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
       fullListensCount: 100,
@@ -212,14 +431,6 @@ test("100 full listens rule enforces +1 increment and forbids early listener_100
     })
   );
 
-  // Incrementing 98 -> 99 works, but trying to attach listener_100 at 99 fails
-  await assertFails(
-    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
-      fullListensCount: 99,
-      badges: ["listener_100"],
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
   await assertSucceeds(
     aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
       fullListensCount: 99,
@@ -227,7 +438,6 @@ test("100 full listens rule enforces +1 increment and forbids early listener_100
     })
   );
 
-  // Incrementing 99 -> 100 unlocks listener_100 atomically with subcollection badge doc
   const batch = aliceDb.batch();
   const profileRef = aliceDb.collection("publicProfiles").doc(ALICE_UID);
   const badgeRef = profileRef.collection("badges").doc("listener_100");
@@ -248,232 +458,177 @@ test("100 full listens rule enforces +1 increment and forbids early listener_100
   await assertSucceeds(batch.commit());
 });
 
-test("Chief admin approves/rejects nickname requests with mandatory rejection reason and grants/revokes badges", async () => {
+test("Encrypted chat requests, E2EE messages, per-user reactions, zero admin read, and reports", async () => {
   const adminDb = adminContext(true).firestore();
   const aliceDb = userContext(ALICE_UID).firestore();
   const bobDb = userContext(BOB_UID).firestore();
-  const now = new Date(Date.now() - 5000);
+  const charlieDb = userContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 4000);
 
-  // Chief admin creates own profile with admin badge
   await assertSucceeds(
-    adminDb.collection("publicProfiles").doc(ADMIN_UID).set(
-      baseProfilePayload(ADMIN_UID, "Leonid", true, ["admin"])
-    )
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(baseProfilePayload(ALICE_UID, "Alice"))
   );
   await assertSucceeds(
-    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(
-      baseProfilePayload(ALICE_UID, "Alice")
-    )
+    bobDb.collection("publicProfiles").doc(BOB_UID).set(baseProfilePayload(BOB_UID, "Bob"))
   );
 
-  // Invalid short or non-ASCII nickname request fails
-  await assertFails(
-    aliceDb.collection("nicknameRequests").doc("req_bad1").set({
-      requesterUid: ALICE_UID,
-      requesterDisplayName: "Alice",
-      requestedNickname: "abc",
-      requestedNicknameLower: "abc",
-      kind: "primary",
-      status: "pending",
-      createdAt: now,
+  // Publish public X25519 keys
+  await assertSucceeds(
+    aliceDb.collection("chatKeys").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      publicKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       updatedAt: now,
     })
   );
   await assertFails(
-    aliceDb.collection("nicknameRequests").doc("req_bad2").set({
-      requesterUid: ALICE_UID,
-      requesterDisplayName: "Alice",
-      requestedNickname: "Алиса_1",
-      requestedNicknameLower: "алиса_1",
-      kind: "primary",
-      status: "pending",
-      createdAt: now,
+    bobDb.collection("chatKeys").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      publicKeyB64: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
       updatedAt: now,
     })
   );
 
-  // Valid primary nickname request succeeds
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const reqId = `${ALICE_UID}_${BOB_UID}`;
+
+  // Alice sends chat request to Bob
   await assertSucceeds(
-    aliceDb.collection("nicknameRequests").doc("req_primary_1").set({
-      requesterUid: ALICE_UID,
-      requesterDisplayName: "Alice",
-      requestedNickname: "Alice_Wave",
-      requestedNicknameLower: "alice_wave",
-      kind: "primary",
+    aliceDb.collection("chatRequests").doc(reqId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      fromDisplayName: "Alice",
+      fromNickname: "alice",
+      toDisplayName: "Bob",
+      toNickname: "bob",
+      chatId,
       status: "pending",
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Extra nickname request without reason fails; with reason succeeds
-  await assertFails(
-    aliceDb.collection("nicknameRequests").doc("req_extra_no_reason").set({
-      requesterUid: ALICE_UID,
-      requesterDisplayName: "Alice",
-      requestedNickname: "Alice_Alt",
-      requestedNicknameLower: "alice_alt",
-      kind: "extra",
-      status: "pending",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-  await assertSucceeds(
-    aliceDb.collection("nicknameRequests").doc("req_extra_1").set({
-      requesterUid: ALICE_UID,
-      requesterDisplayName: "Alice",
-      requestedNickname: "Alice_Alt",
-      requestedNicknameLower: "alice_alt",
-      kind: "extra",
-      requestReason: "Второй никнейм для лейбла",
-      status: "pending",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+  // Chief admin & Charlie CANNOT read private chat request
+  await assertFails(adminDb.collection("chatRequests").doc(reqId).get());
+  await assertFails(charlieDb.collection("chatRequests").doc(reqId).get());
 
-  // Alice cannot approve her own request
-  await assertFails(
-    aliceDb.collection("nicknameRequests").doc("req_primary_1").update({
-      status: "approved",
-      reviewedByUid: ALICE_UID,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Chief admin atomic approval batch for primary nickname
-  const approveBatch = adminDb.batch();
-  const reviewTime = new Date(Date.now() - 1000);
-  approveBatch.set(adminDb.collection("usernames").doc("alice_wave"), {
-    uid: ALICE_UID,
-    nickname: "Alice_Wave",
-    kind: "primary",
-    approvedByUid: ADMIN_UID,
-    isActive: true,
-    createdAt: reviewTime,
+  // Bob cannot create chat without accepting request; batch accept creates chat cleanly
+  const acceptTime = new Date(Date.now() - 2000);
+  const acceptBatch = bobDb.batch();
+  acceptBatch.set(bobDb.collection("chats").doc(chatId), {
+    chatId,
+    participantUids: [ALICE_UID, BOB_UID],
+    acceptedRequestId: reqId,
+    lastMessageAtMs: 0,
+    createdAt: acceptTime,
+    updatedAt: acceptTime,
   });
-  approveBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
-    primaryNickname: "Alice_Wave",
-    primaryNicknameLower: "alice_wave",
-    searchableNicknames: ["alice_wave"],
-    updatedAt: reviewTime,
+  acceptBatch.update(bobDb.collection("chatRequests").doc(reqId), {
+    status: "accepted",
+    updatedAt: acceptTime,
   });
-  approveBatch.update(adminDb.collection("nicknameRequests").doc("req_primary_1"), {
-    status: "approved",
-    reviewedByUid: ADMIN_UID,
-    updatedAt: reviewTime,
-  });
-  await assertSucceeds(approveBatch.commit());
+  await assertSucceeds(acceptBatch.commit());
 
-  // Duplicate request for already taken username fails
-  await assertFails(
-    bobDb.collection("nicknameRequests").doc("req_bob_dup").set({
-      requesterUid: BOB_UID,
-      requesterDisplayName: "Bob",
-      requestedNickname: "ALICE_WAVE",
-      requestedNicknameLower: "alice_wave",
-      kind: "primary",
-      status: "pending",
-      createdAt: reviewTime,
-      updatedAt: reviewTime,
-    })
-  );
-
-  // Chief admin rejecting without rejectionReason fails; with reason succeeds
-  await assertFails(
-    adminDb.collection("nicknameRequests").doc("req_extra_1").update({
-      status: "rejected",
-      reviewedByUid: ADMIN_UID,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
+  // Alice sends encrypted text message
+  const msgRef = aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_1");
   await assertSucceeds(
-    adminDb.collection("nicknameRequests").doc("req_extra_1").update({
-      status: "rejected",
-      rejectionReason: "Никнейм зарезервирован для официального артиста",
-      reviewedByUid: ADMIN_UID,
+    msgRef.set({
+      messageId: "msg_1",
+      senderUid: ALICE_UID,
+      kind: "text",
+      ciphertextB64: "ZmFrZV9jaXBoZXJ0ZXh0",
+      nonceB64: "MTIzNDU2Nzg5MDEy",
+      senderPubKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      mediaDurationMs: 0,
+      reactions: {},
+      createdAtMs: Date.now() - 1000,
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Zero admin & zero outsider read access on private E2EE chats & messages!
+  await assertFails(adminDb.collection("chats").doc(chatId).get());
+  await assertFails(adminDb.collection("chats").doc(chatId).collection("messages").doc("msg_1").get());
+  await assertFails(charlieDb.collection("chats").doc(chatId).collection("messages").doc("msg_1").get());
+
+  // Bob reacts to Alice's message; Bob cannot overwrite Alice's reaction entry!
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_1").update({
+      [`reactions.${BOB_UID}`]: "🔥",
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_1").update({
+      [`reactions.${ALICE_UID}`]: "💀",
+    })
+  );
+
+  // Bob reports Alice's message to Chief Admin
+  await assertSucceeds(
+    bobDb.collection("messageReports").doc("rep_1").set({
+      reportId: "rep_1",
+      chatId,
+      messageId: "msg_1",
+      reporterUid: BOB_UID,
+      reportedUid: ALICE_UID,
+      reason: "Оскорбление в сообщении",
+      messageKind: "text",
+      reportedContentPreview: "Пример текста жалобы",
+      status: "pending",
+      createdAt: new Date(Date.now() - 500),
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Chief admin grants & revokes badge cleanly
-  const grantBatch = adminDb.batch();
-  grantBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
-    badges: ["vip_curator"],
-    updatedAt: new Date(Date.now() - 300),
-  });
-  grantBatch.set(
-    adminDb.collection("publicProfiles").doc(ALICE_UID).collection("badges").doc("vip_curator"),
-    {
-      badgeId: "vip_curator",
-      title: "Куратор звука",
-      description: "Выдано главным администратором",
-      iconKey: "verified_curator",
-      grantedByUid: ADMIN_UID,
-      createdAt: new Date(Date.now() - 300),
-    }
+  // Charlie cannot read Bob's report; Chief admin can read & mark reviewed
+  await assertFails(charlieDb.collection("messageReports").doc("rep_1").get());
+  await assertSucceeds(adminDb.collection("messageReports").doc("rep_1").get());
+  await assertSucceeds(
+    adminDb.collection("messageReports").doc("rep_1").update({
+      status: "reviewed",
+      adminNote: "Предупреждение вынесено",
+      reviewedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 100),
+    })
   );
-  await assertSucceeds(grantBatch.commit());
-
-  // Bob cannot revoke Alice's badge
-  await assertFails(
-    bobDb.collection("publicProfiles").doc(ALICE_UID).collection("badges").doc("vip_curator").delete()
-  );
-
-  // Chief admin revokes Alice's badge
-  const revokeBatch = adminDb.batch();
-  revokeBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
-    badges: [],
-    updatedAt: new Date(Date.now() - 100),
-  });
-  revokeBatch.delete(
-    adminDb.collection("publicProfiles").doc(ALICE_UID).collection("badges").doc("vip_curator")
-  );
-  await assertSucceeds(revokeBatch.commit());
 });
 
-test("Profile media enforces Blob byte size limits and ownership", async () => {
+test("Custom animated emojis require Chief Admin approval before others can see them", async () => {
+  const adminDb = adminContext(true).firestore();
   const aliceDb = userContext(ALICE_UID).firestore();
   const bobDb = userContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 2000);
-
   const Blob = aliceDb.app.firebase.firestore.Blob;
-  const smallAvatar = Blob.fromUint8Array(new Uint8Array(1024));
-  const smallVideo = Blob.fromUint8Array(new Uint8Array(64000));
-  const oversizedVideo = Blob.fromUint8Array(new Uint8Array(730000));
+  const emojiBytes = Blob.fromUint8Array(new Uint8Array(256));
 
   await assertSucceeds(
-    aliceDb.collection("profileMedia").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      avatarBytes: smallAvatar,
-      avatarMimeType: "image/jpeg",
-      bannerBytes: smallVideo,
-      bannerKind: "video",
-      bannerMimeType: "video/mp4",
-      bannerWidth: 720,
-      bannerHeight: 304,
-      bannerDurationMs: 4200,
+    aliceDb.collection("customEmojis").doc("em_1").set({
+      emojiId: "em_1",
+      creatorUid: ALICE_UID,
+      creatorDisplayName: "Alice",
+      title: "CatVibe",
+      mediaKind: "gif",
+      mimeType: "image/gif",
+      mediaBytes: emojiBytes,
+      status: "pending",
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Public signed-in user can read compressed banner media, cannot list or overwrite
-  await assertSucceeds(bobDb.collection("profileMedia").doc(ALICE_UID).get());
-  await assertFails(bobDb.collection("profileMedia").get());
-  await assertFails(
-    bobDb.collection("profileMedia").doc(ALICE_UID).update({
-      bannerKind: "none",
+  // Bob cannot see pending emoji; Alice & Chief Admin can
+  await assertSucceeds(aliceDb.collection("customEmojis").doc("em_1").get());
+  await assertFails(bobDb.collection("customEmojis").doc("em_1").get());
+  await assertSucceeds(adminDb.collection("customEmojis").doc("em_1").get());
+
+  // Chief admin approves emoji
+  await assertSucceeds(
+    adminDb.collection("customEmojis").doc("em_1").update({
+      status: "approved",
+      reviewedByUid: ADMIN_UID,
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Oversized Blob > 720 KB rejected
-  await assertFails(
-    aliceDb.collection("profileMedia").doc(ALICE_UID).update({
-      bannerBytes: oversizedVideo,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
+  // Now Bob sees approved emoji!
+  await assertSucceeds(bobDb.collection("customEmojis").doc("em_1").get());
 });

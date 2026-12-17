@@ -48,6 +48,36 @@ object AziNativeCore {
         seed: Long
     ): Int
 
+    // SyncLRC parser JNI
+    private external fun nativeParseSyncLrc(
+        rawLrc: String,
+        fallbackPlain: String,
+        trackDurationMs: Long
+    ): String
+
+    // E2EE & Messenger core JNI
+    private external fun nativeGenerateIdentityKeypair(): String
+    private external fun nativePublicKeyFromPrivate(privateKeyB64: String): String
+    private external fun nativeCanonicalChatId(uidA: String, uidB: String): String
+    private external fun nativeSafetyFingerprint(ourPubB64: String, peerPubB64: String): String
+    private external fun nativeSealChatMessage(
+        ourPrivB64: String,
+        peerPubB64: String,
+        chatId: String,
+        kind: String,
+        text: String,
+        mediaB64: String,
+        mediaMimeType: String,
+        mediaDurationMs: Long
+    ): String
+    private external fun nativeOpenChatMessagesBatch(
+        myUid: String,
+        ourPrivB64: String,
+        peerPubB64: String,
+        chatId: String,
+        messagesJson: String
+    ): String
+
     fun setTracks(tracks: List<AudioTrack>): Int {
         if (!isLoaded) return tracks.size
         val arr = JSONArray()
@@ -150,5 +180,99 @@ object AziNativeCore {
             return if (currentIndex > 0) currentIndex - 1 else if (repeatMode == 2) count - 1 else 0
         }
         return nativePrevIndex(currentIndex, count, repeatMode, shuffleEnabled, seed)
+    }
+
+    fun parseSyncLrc(
+        rawLrc: String,
+        fallbackPlain: String,
+        trackDurationMs: Long
+    ): String {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("mode", "plain")
+                put("lines", JSONArray())
+            }.toString()
+        }
+        return nativeParseSyncLrc(rawLrc, fallbackPlain, trackDurationMs)
+    }
+
+    fun generateIdentityKeypair(): Pair<String, String>? {
+        if (!isLoaded) return null
+        val json = nativeGenerateIdentityKeypair()
+        if (json.isBlank()) return null
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        val priv = obj.optString("privateKeyB64", "")
+        val pub = obj.optString("publicKeyB64", "")
+        if (priv.isBlank() || pub.isBlank()) return null
+        return priv to pub
+    }
+
+    fun derivePublicKey(privateKeyB64: String): String? {
+        if (!isLoaded || privateKeyB64.isBlank()) return null
+        return nativePublicKeyFromPrivate(privateKeyB64).takeIf { it.isNotBlank() }
+    }
+
+    fun canonicalChatId(uidA: String, uidB: String): String {
+        if (isLoaded) return nativeCanonicalChatId(uidA, uidB)
+        val a = uidA.trim()
+        val b = uidB.trim()
+        return if (a <= b) "${a}_${b}" else "${b}_${a}"
+    }
+
+    fun safetyFingerprint(ourPubB64: String, peerPubB64: String): String {
+        if (!isLoaded || ourPubB64.isBlank() || peerPubB64.isBlank()) return ""
+        return nativeSafetyFingerprint(ourPubB64, peerPubB64)
+    }
+
+    fun sealChatMessage(
+        ourPrivB64: String,
+        peerPubB64: String,
+        chatId: String,
+        kind: String,
+        text: String,
+        mediaB64: String,
+        mediaMimeType: String,
+        mediaDurationMs: Long
+    ): JSONObject {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "Ядро безопасности Rust не загружено.")
+            }
+        }
+        val raw = nativeSealChatMessage(
+            ourPrivB64,
+            peerPubB64,
+            chatId,
+            kind,
+            text,
+            mediaB64,
+            mediaMimeType,
+            mediaDurationMs
+        )
+        return runCatching { JSONObject(raw) }.getOrElse {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", "Ошибка обработки ответа Rust E2EE.")
+            }
+        }
+    }
+
+    fun openChatMessagesBatch(
+        myUid: String,
+        ourPrivB64: String,
+        peerPubB64: String,
+        chatId: String,
+        messagesJson: String
+    ): JSONArray {
+        if (!isLoaded) return JSONArray()
+        val out = nativeOpenChatMessagesBatch(
+            myUid,
+            ourPrivB64,
+            peerPubB64,
+            chatId,
+            messagesJson
+        )
+        return runCatching { JSONArray(out) }.getOrElse { JSONArray() }
     }
 }

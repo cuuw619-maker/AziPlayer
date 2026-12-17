@@ -9,13 +9,33 @@ import com.google.firebase.firestore.ServerTimestamp
 
 object ChiefAdminConfig {
     const val CHIEF_ADMIN_EMAIL = "leonidleon582@gmail.com"
-    val NICKNAME_REGEX = Regex("^[a-zA-Z0-9_]{4,24}$")
+    const val MAX_EXTRA_NICKNAMES_REGULAR = 5
+
+    val DEFAULT_NICKNAME_REGEX = Regex("^[a-zA-Z0-9_]{4,12}$")
+    val SHORT_NICKNAME_REGEX = Regex("^[a-zA-Z0-9_]{3,16}$")
+    val ADMIN_NICKNAME_REGEX = Regex("^[a-zA-Z0-9_]{3,24}$")
 
     fun isChiefAdminEmail(email: String?, emailVerified: Boolean): Boolean {
         return emailVerified && email?.trim()?.equals(CHIEF_ADMIN_EMAIL, ignoreCase = true) == true
     }
 
-    fun isValidNickname(nickname: String): Boolean = NICKNAME_REGEX.matches(nickname.trim())
+    fun validateNicknameForUser(
+        nickname: String,
+        isChiefAdmin: Boolean,
+        shortNicknameAllowed: Boolean
+    ): String? {
+        val clean = nickname.trim().removePrefix("@")
+        if (isChiefAdmin) {
+            return if (ADMIN_NICKNAME_REGEX.matches(clean)) null
+            else "От 3 до 24 символов: латиница (A–Z), цифры и _."
+        }
+        if (shortNicknameAllowed) {
+            return if (SHORT_NICKNAME_REGEX.matches(clean)) null
+            else "С доступом к коротким никам допустимо от 3 до 16 символов (A–Z, 0–9, _)."
+        }
+        return if (DEFAULT_NICKNAME_REGEX.matches(clean)) null
+        else "Без доступа к коротким никам допустимо от 4 до 12 символов (A–Z, 0–9, _). Сначала запросите доступ к 3+ символам."
+    }
 }
 
 @Keep
@@ -34,7 +54,7 @@ object BadgeCatalog {
         BadgeCatalogEntry(
             badgeId = BADGE_ADMIN,
             title = "Главный администратор",
-            description = "Управление платформой, модерация никнеймов и выдача значков.",
+            description = "Управление платформой, модерация никнеймов, медиа и значков.",
             iconKey = "shield_crown"
         ),
         BadgeCatalogEntry(
@@ -79,8 +99,10 @@ object BadgeCatalog {
         if (found != null) return found
         return BadgeCatalogEntry(
             badgeId = badgeId,
-            title = customTitle?.takeIf { it.isNotBlank() } ?: badgeId.replace('_', ' ').replaceFirstChar { it.uppercase() },
-            description = customDesc?.takeIf { it.isNotBlank() } ?: "Выдано главным администратором.",
+            title = customTitle?.takeIf { it.isNotBlank() }
+                ?: badgeId.replace('_', ' ').replaceFirstChar { it.uppercase() },
+            description = customDesc?.takeIf { it.isNotBlank() }
+                ?: "Выдано главным администратором.",
             iconKey = customIcon?.takeIf { it.isNotBlank() } ?: "award"
         )
     }
@@ -99,6 +121,11 @@ data class PublicProfile(
     val searchableNicknames: List<String> = emptyList(),
     val badges: List<String> = emptyList(),
     val isAdmin: Boolean = false,
+    val verified: Boolean = false,
+    val shortNicknameAllowed: Boolean = false,
+    val hasPendingMedia: Boolean = false,
+    val pendingMediaType: String = "none",
+    val pendingMediaRejectedReason: String? = null,
     val avatarUpdatedAt: Long? = null,
     val bannerKind: String = "none",
     val bannerUpdatedAt: Long? = null,
@@ -111,7 +138,10 @@ data class PublicProfile(
     fun toBridgeMap(
         badgeGrants: List<ProfileBadgeGrant> = emptyList(),
         avatarBytes: ByteArray? = null,
-        bannerBytes: ByteArray? = null
+        bannerBytes: ByteArray? = null,
+        pendingAvatarBytes: ByteArray? = null,
+        pendingBannerBytes: ByteArray? = null,
+        pendingBannerKind: String? = null
     ): Map<String, Any?> {
         val resolvedBadges = badges.map { badgeId ->
             val grant = badgeGrants.firstOrNull { it.badgeId == badgeId }
@@ -138,6 +168,11 @@ data class PublicProfile(
             "badges" to badges,
             "badgeDetails" to resolvedBadges,
             "isAdmin" to isAdmin,
+            "verified" to (verified || isAdmin),
+            "shortNicknameAllowed" to (shortNicknameAllowed || isAdmin),
+            "hasPendingMedia" to hasPendingMedia,
+            "pendingMediaType" to pendingMediaType,
+            "pendingMediaRejectedReason" to (pendingMediaRejectedReason ?: ""),
             "avatarUpdatedAt" to (avatarUpdatedAt ?: 0L),
             "bannerKind" to bannerKind,
             "bannerUpdatedAt" to (bannerUpdatedAt ?: 0L),
@@ -145,7 +180,10 @@ data class PublicProfile(
             "fullListensCount" to fullListensCount,
             "avatarBytes" to avatarBytes,
             "bannerBytes" to if (bannerKind == "image") bannerBytes else null,
-            "hasVideoBanner" to (bannerKind == "video" && bannerBytes != null && bannerBytes.isNotEmpty())
+            "hasVideoBanner" to (bannerKind == "video" && bannerBytes != null && bannerBytes.isNotEmpty()),
+            "pendingAvatarBytes" to pendingAvatarBytes,
+            "pendingBannerBytes" to pendingBannerBytes,
+            "pendingBannerKind" to (pendingBannerKind ?: "none")
         )
     }
 
@@ -163,6 +201,10 @@ data class PublicProfile(
                 "searchableNicknames" to emptyList<String>(),
                 "badges" to if (isChiefAdmin) listOf(BadgeCatalog.BADGE_ADMIN) else emptyList(),
                 "isAdmin" to isChiefAdmin,
+                "verified" to isChiefAdmin,
+                "shortNicknameAllowed" to isChiefAdmin,
+                "hasPendingMedia" to false,
+                "pendingMediaType" to "none",
                 "bannerKind" to "none",
                 "fullListensCount" to 0L,
                 "isDiscoverable" to true,
@@ -215,6 +257,30 @@ data class NicknameRequest(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class ShortNicknameAccessRequest(
+    @DocumentId val id: String = "",
+    val requesterUid: String = "",
+    val requesterDisplayName: String = "",
+    val reason: String = "",
+    val status: String = "pending",
+    val rejectionReason: String? = null,
+    val reviewedByUid: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toBridgeMap(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "requesterUid" to requesterUid,
+        "requesterDisplayName" to requesterDisplayName,
+        "reason" to reason,
+        "status" to status,
+        "rejectionReason" to (rejectionReason ?: ""),
+        "createdAtMs" to (createdAt?.toDate()?.time ?: 0L)
+    )
+}
+
 data class ProfileMediaPayload(
     val uid: String,
     val avatarBytes: ByteArray? = null,
@@ -226,3 +292,31 @@ data class ProfileMediaPayload(
     val bannerHeight: Int = 0,
     val bannerDurationMs: Int = 0
 )
+
+data class PendingProfileMediaItem(
+    val uid: String,
+    val requesterDisplayName: String,
+    val hasAvatar: Boolean,
+    val avatarBytes: ByteArray? = null,
+    val avatarMimeType: String? = null,
+    val hasBanner: Boolean,
+    val bannerKind: String = "none",
+    val bannerBytes: ByteArray? = null,
+    val bannerMimeType: String? = null,
+    val bannerWidth: Int = 0,
+    val bannerHeight: Int = 0,
+    val bannerDurationMs: Int = 0,
+    val updatedAtMs: Long = 0L
+) {
+    fun toBridgeMap(): Map<String, Any?> = mapOf(
+        "uid" to uid,
+        "requesterDisplayName" to requesterDisplayName,
+        "hasAvatar" to hasAvatar,
+        "avatarBytes" to avatarBytes,
+        "hasBanner" to hasBanner,
+        "bannerKind" to bannerKind,
+        "bannerBytes" to bannerBytes,
+        "bannerMimeType" to bannerMimeType,
+        "updatedAtMs" to updatedAtMs
+    )
+}

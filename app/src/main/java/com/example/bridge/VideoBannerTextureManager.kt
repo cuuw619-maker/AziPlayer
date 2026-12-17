@@ -22,7 +22,12 @@ class VideoBannerTextureManager(
 
     private val active = HashMap<Long, ActiveBanner>()
 
-    fun createOrReplaceVideoBanner(cacheKey: String, videoBytes: ByteArray): Long {
+    fun createOrReplaceVideoBanner(
+        cacheKey: String,
+        videoBytes: ByteArray,
+        muted: Boolean = true,
+        looping: Boolean = true
+    ): Long {
         if (videoBytes.isEmpty()) return -1L
         val safeKey = cacheKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
         val outDir = File(appContext.cacheDir, "video_banners").apply { mkdirs() }
@@ -31,13 +36,13 @@ class VideoBannerTextureManager(
 
         val entry = textureRegistry.createSurfaceTexture()
         val surfaceTexture = entry.surfaceTexture()
-        surfaceTexture.setDefaultBufferSize(720, 304)
+        surfaceTexture.setDefaultBufferSize(720, if (looping) 304 else 720)
         val surface = Surface(surfaceTexture)
 
         val player = ExoPlayer.Builder(appContext).build().apply {
             setVideoSurface(surface)
-            volume = 0f
-            repeatMode = Player.REPEAT_MODE_ONE
+            volume = if (muted) 0f else 1f
+            repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             prepare()
             playWhenReady = true

@@ -54,6 +54,18 @@ data class ProcessedAvatar(
     val height: Int
 )
 
+data class ProcessedEmoji(
+    val bytes: ByteArray,
+    val mediaKind: String, // "image" | "gif" | "video"
+    val mimeType: String
+)
+
+data class ProcessedChatVideo(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val durationMs: Long
+)
+
 class ProfileMediaProcessor(private val appContext: Context) {
 
     suspend fun processAvatar(uri: Uri): Result<ProcessedAvatar> = withContext(Dispatchers.IO) {
@@ -90,6 +102,156 @@ class ProfileMediaProcessor(private val appContext: Context) {
             } else {
                 processPhotoBanner(uri)
             }
+        }
+    }
+
+    suspend fun processCustomEmoji(uri: Uri): Result<ProcessedEmoji> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mime = appContext.contentResolver.getType(uri)?.lowercase().orEmpty()
+            when {
+                mime == "image/gif" -> {
+                    val raw = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Не удалось прочитать GIF-файл.")
+                    if (raw.size > MAX_CUSTOM_EMOJI_BYTES) {
+                        error("GIF-эмодзи больше 280 КБ. Выберите более компактный GIF.")
+                    }
+                    ProcessedEmoji(bytes = raw, mediaKind = "gif", mimeType = "image/gif")
+                }
+                mime.startsWith("video/") -> {
+                    val bytes = compressShortVideo(
+                        uri = uri,
+                        maxDurationMs = 3_500L,
+                        width = 192,
+                        height = 192,
+                        bitrateBps = 420_000,
+                        removeAudio = true,
+                        maxBytes = MAX_CUSTOM_EMOJI_BYTES.toLong()
+                    )
+                    ProcessedEmoji(bytes = bytes, mediaKind = "video", mimeType = "video/mp4")
+                }
+                else -> {
+                    val bitmap = decodeScaledBitmap(uri, 192)
+                        ?: error("Не удалось открыть изображение для эмодзи.")
+                    try {
+                        val square = centerSquareBitmap(bitmap, 192)
+                        try {
+                            val compressed = compressBitmapWithinBudget(
+                                bitmap = square,
+                                maxBytes = 140_000
+                            ) ?: error("Изображение эмодзи превышает допустимый лимит.")
+                            ProcessedEmoji(
+                                bytes = compressed.first,
+                                mediaKind = "image",
+                                mimeType = compressed.second
+                            )
+                        } finally {
+                            if (square !== bitmap) square.recycle()
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    suspend fun processChatVideo(uri: Uri): Result<ProcessedChatVideo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            val durationMs: Long
+            try {
+                retriever.setDataSource(appContext, uri)
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+            } finally {
+                runCatching { retriever.release() }
+            }
+            if (durationMs <= 0L) error("Не удалось определить длительность видео.")
+            val clipped = durationMs.coerceAtMost(MAX_CHAT_VIDEO_DURATION_MS)
+            val outDir = File(appContext.cacheDir, "chat_video_export").apply { mkdirs() }
+            val pass1 = File(outDir, "cv_p1_${System.currentTimeMillis()}.mp4")
+            val pass2 = File(outDir, "cv_p2_${System.currentTimeMillis()}.mp4")
+            try {
+                transcodeVideoPass(
+                    uri = uri,
+                    outputFile = pass1,
+                    endPositionMs = clipped,
+                    targetWidth = 360,
+                    targetHeight = 360,
+                    bitrateBps = 420_000,
+                    removeAudio = false
+                )
+                var chosen = pass1
+                if (!chosen.exists() || chosen.length() > MAX_CHAT_VIDEO_BYTES) {
+                    transcodeVideoPass(
+                        uri = uri,
+                        outputFile = pass2,
+                        endPositionMs = clipped.coerceAtMost(8_000L),
+                        targetWidth = 288,
+                        targetHeight = 288,
+                        bitrateBps = 280_000,
+                        removeAudio = false
+                    )
+                    chosen = pass2
+                }
+                if (!chosen.exists() || chosen.length() == 0L) {
+                    error("Не удалось сжать видеосообщение.")
+                }
+                if (chosen.length() > MAX_CHAT_VIDEO_BYTES) {
+                    error("Видео слишком тяжёлое для шифрованной отправки (лимит ~580 КБ). Запишите клип покороче.")
+                }
+                ProcessedChatVideo(
+                    bytes = chosen.readBytes(),
+                    mimeType = "video/mp4",
+                    durationMs = clipped
+                )
+            } finally {
+                runCatching { pass1.delete() }
+                runCatching { pass2.delete() }
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun compressShortVideo(
+        uri: Uri,
+        maxDurationMs: Long,
+        width: Int,
+        height: Int,
+        bitrateBps: Int,
+        removeAudio: Boolean,
+        maxBytes: Long
+    ): ByteArray {
+        val retriever = MediaMetadataRetriever()
+        val durationMs: Long
+        try {
+            retriever.setDataSource(appContext, uri)
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+        if (durationMs <= 0L) error("Не удалось определить длительность короткого видео.")
+        val clipped = durationMs.coerceAtMost(maxDurationMs)
+        val outDir = File(appContext.cacheDir, "emoji_export").apply { mkdirs() }
+        val outFile = File(outDir, "emoji_${System.currentTimeMillis()}.mp4")
+        return try {
+            transcodeVideoPass(
+                uri = uri,
+                outputFile = outFile,
+                endPositionMs = clipped,
+                targetWidth = width,
+                targetHeight = height,
+                bitrateBps = bitrateBps,
+                removeAudio = removeAudio
+            )
+            if (!outFile.exists() || outFile.length() == 0L || outFile.length() > maxBytes) {
+                error("Видео-эмодзи превышает лимит 280 КБ после сжатия.")
+            }
+            outFile.readBytes()
+        } finally {
+            runCatching { outFile.delete() }
         }
     }
 
@@ -193,7 +355,8 @@ class ProfileMediaProcessor(private val appContext: Context) {
         endPositionMs: Long,
         targetWidth: Int,
         targetHeight: Int,
-        bitrateBps: Int
+        bitrateBps: Int,
+        removeAudio: Boolean = true
     ) {
         if (outputFile.exists()) outputFile.delete()
         withContext(Dispatchers.Main) {
@@ -214,7 +377,7 @@ class ProfileMediaProcessor(private val appContext: Context) {
                     Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
                 )
                 val editedItem = EditedMediaItem.Builder(mediaItem)
-                    .setRemoveAudio(true)
+                    .setRemoveAudio(removeAudio)
                     .setEffects(Effects(emptyList(), listOf(presentation)))
                     .build()
 
@@ -377,5 +540,9 @@ class ProfileMediaProcessor(private val appContext: Context) {
         const val VIDEO_PASS2_WIDTH = 560
         const val VIDEO_PASS2_HEIGHT = 240
         const val VIDEO_PASS2_BITRATE = 520_000
+
+        const val MAX_CUSTOM_EMOJI_BYTES = 280_000
+        const val MAX_CHAT_VIDEO_BYTES = 590_000L
+        const val MAX_CHAT_VIDEO_DURATION_MS = 14_000L
     }
 }

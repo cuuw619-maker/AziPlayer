@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/chat_room_screen.dart';
 import '../widgets/azi_svg_icons.dart';
 import '../widgets/profile_banner_view.dart';
 
@@ -41,6 +42,41 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
       if (detail != null) _profile = detail;
       _loading = false;
     });
+  }
+
+  Future<void> _messageUser(PublicProfileModel p) async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    final (chatId, err) = await widget.bridge.sendChatRequest(p.uid);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (err != null) {
+      setState(() => _statusMessage = err);
+      return;
+    }
+    final existing = widget.bridge.state.chats
+        .where((c) => c.chatId == chatId || c.peerUid == p.uid)
+        .firstOrNull;
+    if (existing != null) {
+      Navigator.of(context).push(
+        AziSlidePageRoute<void>(
+          builder: (_) => ChatRoomScreen(
+            bridge: widget.bridge,
+            chatId: existing.chatId,
+            peerUid: existing.peerUid,
+            peerDisplayName: existing.peerDisplayName,
+            peerNickname: existing.peerNickname,
+            peerVerified: existing.peerVerified,
+            peerIsAdmin: existing.peerIsAdmin,
+            peerAvatarBytes: existing.peerAvatarBytes,
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _statusMessage = 'Заявка в защищённый чат отправлена.');
   }
 
   void _inspectBadge(BadgeDetail badge) {
@@ -207,6 +243,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
     final textTheme = Theme.of(context).textTheme;
     final state = widget.bridge.state;
     final p = _profile;
+    final isMe = p != null && p.uid == state.currentUid;
 
     return Scaffold(
       appBar: AppBar(
@@ -233,6 +270,17 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                         isOwnProfile: false,
                         onInspectBadge: _inspectBadge,
                       ),
+                      if (!isMe && state.isGoogleUser) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _busy ? null : () => _messageUser(p),
+                            icon: const Icon(Icons.chat_bubble_outline_rounded),
+                            label: const Text('Написать в чат (E2EE)'),
+                          ),
+                        ),
+                      ],
                       if (_statusMessage != null) ...[
                         const SizedBox(height: 12),
                         Container(
@@ -263,7 +311,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Администрирование значков',
+                                'Администрирование аккаунта и значков',
                                 style: textTheme.titleMedium,
                               ),
                               const SizedBox(height: 4),
@@ -271,7 +319,33 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                                 'Доступно только главному администратору',
                                 style: textTheme.bodySmall,
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                secondary: const AziVerifiedCheckIcon(size: 22),
+                                title: const Text('Галочка верификации'),
+                                value: p.verified,
+                                onChanged: _busy
+                                    ? null
+                                    : (val) async {
+                                        setState(() => _busy = true);
+                                        final err = await widget.bridge
+                                            .setUserVerified(
+                                          targetUid: p.uid,
+                                          verified: val,
+                                        );
+                                        await _reload();
+                                        if (!mounted) return;
+                                        setState(() {
+                                          _busy = false;
+                                          _statusMessage = err ??
+                                              (val
+                                                  ? 'Аккаунт верифицирован.'
+                                                  : 'Верификация снята.');
+                                        });
+                                      },
+                              ),
+                              const SizedBox(height: 8),
                               SizedBox(
                                 width: double.infinity,
                                 child: FilledButton.icon(

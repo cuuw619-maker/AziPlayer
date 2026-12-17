@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -110,6 +111,11 @@ class PublicProfileModel {
     this.badges = const <String>[],
     this.badgeDetails = const <BadgeDetail>[],
     this.isAdmin = false,
+    this.verified = false,
+    this.shortNicknameAllowed = false,
+    this.hasPendingMedia = false,
+    this.pendingMediaType = 'none',
+    this.pendingMediaRejectedReason = '',
     this.avatarUpdatedAt = 0,
     this.bannerKind = 'none',
     this.bannerUpdatedAt = 0,
@@ -118,6 +124,9 @@ class PublicProfileModel {
     this.avatarBytes,
     this.bannerBytes,
     this.hasVideoBanner = false,
+    this.pendingAvatarBytes,
+    this.pendingBannerBytes,
+    this.pendingBannerKind = 'none',
   });
 
   final String uid;
@@ -128,6 +137,11 @@ class PublicProfileModel {
   final List<String> badges;
   final List<BadgeDetail> badgeDetails;
   final bool isAdmin;
+  final bool verified;
+  final bool shortNicknameAllowed;
+  final bool hasPendingMedia;
+  final String pendingMediaType;
+  final String pendingMediaRejectedReason;
   final int avatarUpdatedAt;
   final String bannerKind; // none | image | video
   final int bannerUpdatedAt;
@@ -136,6 +150,9 @@ class PublicProfileModel {
   final Uint8List? avatarBytes;
   final Uint8List? bannerBytes;
   final bool hasVideoBanner;
+  final Uint8List? pendingAvatarBytes;
+  final Uint8List? pendingBannerBytes;
+  final String pendingBannerKind;
 
   String get handleLabel =>
       primaryNickname != null && primaryNickname!.isNotEmpty
@@ -156,6 +173,8 @@ class PublicProfileModel {
 
     final rawAvatar = map['avatarBytes'];
     final rawBanner = map['bannerBytes'];
+    final rawPendingAvatar = map['pendingAvatarBytes'];
+    final rawPendingBanner = map['pendingBannerBytes'];
 
     return PublicProfileModel(
       uid: (map['uid'] as String?) ?? '',
@@ -166,6 +185,13 @@ class PublicProfileModel {
       badges: badgeIds,
       badgeDetails: details,
       isAdmin: (map['isAdmin'] as bool?) ?? false,
+      verified: (map['verified'] as bool?) ?? ((map['isAdmin'] as bool?) ?? false),
+      shortNicknameAllowed:
+          (map['shortNicknameAllowed'] as bool?) ?? ((map['isAdmin'] as bool?) ?? false),
+      hasPendingMedia: (map['hasPendingMedia'] as bool?) ?? false,
+      pendingMediaType: (map['pendingMediaType'] as String?) ?? 'none',
+      pendingMediaRejectedReason:
+          (map['pendingMediaRejectedReason'] as String?) ?? '',
       avatarUpdatedAt: (map['avatarUpdatedAt'] as num?)?.toInt() ?? 0,
       bannerKind: (map['bannerKind'] as String?) ?? 'none',
       bannerUpdatedAt: (map['bannerUpdatedAt'] as num?)?.toInt() ?? 0,
@@ -174,6 +200,9 @@ class PublicProfileModel {
       avatarBytes: rawAvatar is Uint8List ? rawAvatar : null,
       bannerBytes: rawBanner is Uint8List ? rawBanner : null,
       hasVideoBanner: (map['hasVideoBanner'] as bool?) ?? false,
+      pendingAvatarBytes: rawPendingAvatar is Uint8List ? rawPendingAvatar : null,
+      pendingBannerBytes: rawPendingBanner is Uint8List ? rawPendingBanner : null,
+      pendingBannerKind: (map['pendingBannerKind'] as String?) ?? 'none',
     );
   }
 }
@@ -216,6 +245,401 @@ class NicknameRequestItem {
   }
 }
 
+class ShortNickAccessRequestItem {
+  const ShortNickAccessRequestItem({
+    required this.id,
+    required this.requesterUid,
+    required this.requesterDisplayName,
+    required this.reason,
+    required this.status,
+    this.rejectionReason = '',
+    this.createdAtMs = 0,
+  });
+
+  final String id;
+  final String requesterUid;
+  final String requesterDisplayName;
+  final String reason;
+  final String status;
+  final String rejectionReason;
+  final int createdAtMs;
+
+  factory ShortNickAccessRequestItem.fromMap(Map<Object?, Object?> map) {
+    return ShortNickAccessRequestItem(
+      id: (map['id'] as String?) ?? '',
+      requesterUid: (map['requesterUid'] as String?) ?? '',
+      requesterDisplayName: (map['requesterDisplayName'] as String?) ?? '',
+      reason: (map['reason'] as String?) ?? '',
+      status: (map['status'] as String?) ?? 'pending',
+      rejectionReason: (map['rejectionReason'] as String?) ?? '',
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PendingProfileMediaItem {
+  const PendingProfileMediaItem({
+    required this.uid,
+    required this.requesterDisplayName,
+    required this.hasAvatar,
+    this.avatarBytes,
+    required this.hasBanner,
+    required this.bannerKind,
+    this.bannerBytes,
+    this.bannerMimeType,
+    this.updatedAtMs = 0,
+  });
+
+  final String uid;
+  final String requesterDisplayName;
+  final bool hasAvatar;
+  final Uint8List? avatarBytes;
+  final bool hasBanner;
+  final String bannerKind;
+  final Uint8List? bannerBytes;
+  final String? bannerMimeType;
+  final int updatedAtMs;
+
+  factory PendingProfileMediaItem.fromMap(Map<Object?, Object?> map) {
+    final rawAv = map['avatarBytes'];
+    final rawBn = map['bannerBytes'];
+    return PendingProfileMediaItem(
+      uid: (map['uid'] as String?) ?? '',
+      requesterDisplayName: (map['requesterDisplayName'] as String?) ?? 'Слушатель',
+      hasAvatar: (map['hasAvatar'] as bool?) ?? false,
+      avatarBytes: rawAv is Uint8List ? rawAv : null,
+      hasBanner: (map['hasBanner'] as bool?) ?? false,
+      bannerKind: (map['bannerKind'] as String?) ?? 'none',
+      bannerBytes: rawBn is Uint8List ? rawBn : null,
+      bannerMimeType: map['bannerMimeType'] as String?,
+      updatedAtMs: (map['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class LyricWord {
+  const LyricWord({
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final String text;
+  final int startMs;
+  final int endMs;
+
+  factory LyricWord.fromJson(Map<String, dynamic> map) {
+    return LyricWord(
+      text: (map['text'] as String?) ?? '',
+      startMs: (map['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (map['endMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class LyricLine {
+  const LyricLine({
+    required this.startMs,
+    required this.endMs,
+    required this.text,
+    required this.words,
+  });
+
+  final int startMs;
+  final int endMs;
+  final String text;
+  final List<LyricWord> words;
+
+  factory LyricLine.fromJson(Map<String, dynamic> map) {
+    final rawWords = map['words'] as List<dynamic>? ?? const [];
+    final words = rawWords
+        .whereType<Map<String, dynamic>>()
+        .map(LyricWord.fromJson)
+        .toList(growable: false);
+    return LyricLine(
+      startMs: (map['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (map['endMs'] as num?)?.toInt() ?? 0,
+      text: (map['text'] as String?) ?? '',
+      words: words,
+    );
+  }
+}
+
+class SyncLrcLyrics {
+  const SyncLrcLyrics({
+    required this.ok,
+    required this.mode,
+    required this.lines,
+    this.sourceTrack = '',
+    this.sourceArtist = '',
+    this.error,
+  });
+
+  final bool ok;
+  final String mode; // karaoke | synced | plain
+  final List<LyricLine> lines;
+  final String sourceTrack;
+  final String sourceArtist;
+  final String? error;
+
+  factory SyncLrcLyrics.fromBridgeMap(Map<Object?, Object?> map) {
+    final ok = (map['ok'] as bool?) ?? false;
+    final parsedJson = (map['parsedJson'] as String?) ?? '';
+    String mode = 'plain';
+    List<LyricLine> lines = const [];
+    if (parsedJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(parsedJson);
+        if (decoded is Map<String, dynamic>) {
+          mode = (decoded['mode'] as String?) ?? 'plain';
+          final rawLines = decoded['lines'] as List<dynamic>? ?? const [];
+          lines = rawLines
+              .whereType<Map<String, dynamic>>()
+              .map(LyricLine.fromJson)
+              .toList(growable: false);
+        }
+      } catch (_) {}
+    }
+    return SyncLrcLyrics(
+      ok: ok && lines.isNotEmpty,
+      mode: mode,
+      lines: lines,
+      sourceTrack: (map['sourceTrack'] as String?) ?? '',
+      sourceArtist: (map['sourceArtist'] as String?) ?? '',
+      error: map['error'] as String?,
+    );
+  }
+}
+
+class ChatRequestItem {
+  const ChatRequestItem({
+    required this.id,
+    required this.fromUid,
+    required this.toUid,
+    required this.fromDisplayName,
+    required this.fromNickname,
+    required this.toDisplayName,
+    required this.toNickname,
+    required this.chatId,
+    required this.status,
+    this.createdAtMs = 0,
+  });
+
+  final String id;
+  final String fromUid;
+  final String toUid;
+  final String fromDisplayName;
+  final String fromNickname;
+  final String toDisplayName;
+  final String toNickname;
+  final String chatId;
+  final String status;
+  final int createdAtMs;
+
+  factory ChatRequestItem.fromMap(Map<Object?, Object?> map) {
+    return ChatRequestItem(
+      id: (map['id'] as String?) ?? '',
+      fromUid: (map['fromUid'] as String?) ?? '',
+      toUid: (map['toUid'] as String?) ?? '',
+      fromDisplayName: (map['fromDisplayName'] as String?) ?? 'Слушатель',
+      fromNickname: (map['fromNickname'] as String?) ?? '',
+      toDisplayName: (map['toDisplayName'] as String?) ?? 'Слушатель',
+      toNickname: (map['toNickname'] as String?) ?? '',
+      chatId: (map['chatId'] as String?) ?? '',
+      status: (map['status'] as String?) ?? 'pending',
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ChatThreadItem {
+  const ChatThreadItem({
+    required this.chatId,
+    required this.peerUid,
+    required this.peerDisplayName,
+    this.peerNickname,
+    this.peerVerified = false,
+    this.peerIsAdmin = false,
+    this.peerAvatarBytes,
+    this.lastMessageAtMs = 0,
+    this.lastMessageSenderUid,
+    this.lastMessageKind,
+  });
+
+  final String chatId;
+  final String peerUid;
+  final String peerDisplayName;
+  final String? peerNickname;
+  final bool peerVerified;
+  final bool peerIsAdmin;
+  final Uint8List? peerAvatarBytes;
+  final int lastMessageAtMs;
+  final String? lastMessageSenderUid;
+  final String? lastMessageKind;
+
+  factory ChatThreadItem.fromMap(Map<Object?, Object?> map) {
+    final rawAv = map['peerAvatarBytes'];
+    return ChatThreadItem(
+      chatId: (map['chatId'] as String?) ?? '',
+      peerUid: (map['peerUid'] as String?) ?? '',
+      peerDisplayName: (map['peerDisplayName'] as String?) ?? 'Собеседник',
+      peerNickname: map['peerNickname'] as String?,
+      peerVerified: (map['peerVerified'] as bool?) ?? false,
+      peerIsAdmin: (map['peerIsAdmin'] as bool?) ?? false,
+      peerAvatarBytes: rawAv is Uint8List ? rawAv : null,
+      lastMessageAtMs: (map['lastMessageAtMs'] as num?)?.toInt() ?? 0,
+      lastMessageSenderUid: map['lastMessageSenderUid'] as String?,
+      lastMessageKind: map['lastMessageKind'] as String?,
+    );
+  }
+}
+
+class ChatMessageItem {
+  const ChatMessageItem({
+    required this.messageId,
+    required this.senderUid,
+    required this.kind,
+    required this.text,
+    this.mediaB64 = '',
+    this.mediaBytes,
+    this.mediaMimeType = '',
+    this.mediaDurationMs = 0,
+    this.decrypted = false,
+    this.createdAtMs = 0,
+    this.reactions = const <String, String>{},
+  });
+
+  final String messageId;
+  final String senderUid;
+  final String kind; // text | voice | video
+  final String text;
+  final String mediaB64;
+  final Uint8List? mediaBytes;
+  final String mediaMimeType;
+  final int mediaDurationMs;
+  final bool decrypted;
+  final int createdAtMs;
+  final Map<String, String> reactions;
+
+  factory ChatMessageItem.fromMap(Map<Object?, Object?> map) {
+    final b64 = (map['mediaB64'] as String?) ?? '';
+    Uint8List? decoded;
+    if (b64.isNotEmpty) {
+      try {
+        decoded = base64Decode(b64);
+      } catch (_) {}
+    }
+    final rawReact = map['reactions'] as Map<Object?, Object?>? ?? const {};
+    final react = <String, String>{};
+    rawReact.forEach((k, v) {
+      if (k is String && v is String && v.isNotEmpty) {
+        react[k] = v;
+      }
+    });
+    return ChatMessageItem(
+      messageId: (map['messageId'] as String?) ?? '',
+      senderUid: (map['senderUid'] as String?) ?? '',
+      kind: (map['kind'] as String?) ?? 'text',
+      text: (map['text'] as String?) ?? '',
+      mediaB64: b64,
+      mediaBytes: decoded,
+      mediaMimeType: (map['mediaMimeType'] as String?) ?? '',
+      mediaDurationMs: (map['mediaDurationMs'] as num?)?.toInt() ?? 0,
+      decrypted: (map['decrypted'] as bool?) ?? false,
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+      reactions: react,
+    );
+  }
+}
+
+class CustomEmojiItem {
+  const CustomEmojiItem({
+    required this.emojiId,
+    required this.creatorUid,
+    required this.creatorDisplayName,
+    required this.title,
+    required this.mediaKind,
+    required this.mimeType,
+    required this.mediaBytes,
+    required this.status,
+    this.rejectionReason = '',
+    this.createdAtMs = 0,
+  });
+
+  final String emojiId;
+  final String creatorUid;
+  final String creatorDisplayName;
+  final String title;
+  final String mediaKind; // image | gif | video
+  final String mimeType;
+  final Uint8List? mediaBytes;
+  final String status; // pending | approved | rejected
+  final String rejectionReason;
+  final int createdAtMs;
+
+  String get reactionToken => 'custom:$emojiId';
+
+  factory CustomEmojiItem.fromMap(Map<Object?, Object?> map) {
+    final rawBytes = map['mediaBytes'];
+    return CustomEmojiItem(
+      emojiId: (map['emojiId'] as String?) ?? '',
+      creatorUid: (map['creatorUid'] as String?) ?? '',
+      creatorDisplayName: (map['creatorDisplayName'] as String?) ?? 'Слушатель',
+      title: (map['title'] as String?) ?? 'Эмодзи',
+      mediaKind: (map['mediaKind'] as String?) ?? 'image',
+      mimeType: (map['mimeType'] as String?) ?? 'image/webp',
+      mediaBytes: rawBytes is Uint8List ? rawBytes : null,
+      status: (map['status'] as String?) ?? 'pending',
+      rejectionReason: (map['rejectionReason'] as String?) ?? '',
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class MessageReportItem {
+  const MessageReportItem({
+    required this.reportId,
+    required this.chatId,
+    required this.messageId,
+    required this.reporterUid,
+    required this.reportedUid,
+    required this.reason,
+    required this.messageKind,
+    required this.reportedContentPreview,
+    required this.status,
+    this.adminNote = '',
+    this.createdAtMs = 0,
+  });
+
+  final String reportId;
+  final String chatId;
+  final String messageId;
+  final String reporterUid;
+  final String reportedUid;
+  final String reason;
+  final String messageKind;
+  final String reportedContentPreview;
+  final String status;
+  final String adminNote;
+  final int createdAtMs;
+
+  factory MessageReportItem.fromMap(Map<Object?, Object?> map) {
+    return MessageReportItem(
+      reportId: (map['reportId'] as String?) ?? '',
+      chatId: (map['chatId'] as String?) ?? '',
+      messageId: (map['messageId'] as String?) ?? '',
+      reporterUid: (map['reporterUid'] as String?) ?? '',
+      reportedUid: (map['reportedUid'] as String?) ?? '',
+      reason: (map['reason'] as String?) ?? '',
+      messageKind: (map['messageKind'] as String?) ?? 'text',
+      reportedContentPreview: (map['reportedContentPreview'] as String?) ?? '',
+      status: (map['status'] as String?) ?? 'pending',
+      adminNote: (map['adminNote'] as String?) ?? '',
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class ArtworkColorPalette {
   const ArtworkColorPalette({
     required this.dominantArgb,
@@ -248,7 +672,28 @@ class AziPlayerState {
     this.unlockedBadgeNonce = 0,
     this.myProfile,
     this.myNicknameRequests = const <NicknameRequestItem>[],
+    this.myShortNickAccessRequests = const <ShortNickAccessRequestItem>[],
     this.adminPendingRequests = const <NicknameRequestItem>[],
+    this.adminPendingShortNickRequests = const <ShortNickAccessRequestItem>[],
+    this.adminPendingMedia = const <PendingProfileMediaItem>[],
+    this.chatKeysReady = false,
+    this.incomingChatRequests = const <ChatRequestItem>[],
+    this.outgoingChatRequests = const <ChatRequestItem>[],
+    this.chats = const <ChatThreadItem>[],
+    this.activeChatId,
+    this.activeChatPeerUid,
+    this.activeChatFingerprint = '',
+    this.activeChatMessages = const <ChatMessageItem>[],
+    this.approvedCustomEmojis = const <CustomEmojiItem>[],
+    this.myCustomEmojis = const <CustomEmojiItem>[],
+    this.adminPendingCustomEmojis = const <CustomEmojiItem>[],
+    this.adminMessageReports = const <MessageReportItem>[],
+    this.isRecordingVoice = false,
+    this.recordingElapsedMs = 0,
+    this.playingVoiceMessageId,
+    this.voicePlaybackPosMs = 0,
+    this.voicePlaybackDurMs = 0,
+    this.isVoicePlaying = false,
     this.badgeCatalog = const <BadgeDetail>[],
     this.darkTheme = true,
     this.accentPalette = 'platinum',
@@ -265,19 +710,40 @@ class AziPlayerState {
     this.playback = const PlaybackState(),
   });
 
-  final String authMode; // 'none' | 'google' | 'guest'
+  final String authMode;
   final String? currentUid;
   final String? userEmail;
   final bool isChiefAdmin;
   final bool googleSignInAvailable;
-  final String profileStatus; // 'none' | 'guest' | 'loading' | 'ready' | 'error'
+  final String profileStatus;
   final String? profileError;
   final bool isProcessingMedia;
   final String? lastUnlockedBadgeId;
   final int unlockedBadgeNonce;
   final PublicProfileModel? myProfile;
   final List<NicknameRequestItem> myNicknameRequests;
+  final List<ShortNickAccessRequestItem> myShortNickAccessRequests;
   final List<NicknameRequestItem> adminPendingRequests;
+  final List<ShortNickAccessRequestItem> adminPendingShortNickRequests;
+  final List<PendingProfileMediaItem> adminPendingMedia;
+  final bool chatKeysReady;
+  final List<ChatRequestItem> incomingChatRequests;
+  final List<ChatRequestItem> outgoingChatRequests;
+  final List<ChatThreadItem> chats;
+  final String? activeChatId;
+  final String? activeChatPeerUid;
+  final String activeChatFingerprint;
+  final List<ChatMessageItem> activeChatMessages;
+  final List<CustomEmojiItem> approvedCustomEmojis;
+  final List<CustomEmojiItem> myCustomEmojis;
+  final List<CustomEmojiItem> adminPendingCustomEmojis;
+  final List<MessageReportItem> adminMessageReports;
+  final bool isRecordingVoice;
+  final int recordingElapsedMs;
+  final String? playingVoiceMessageId;
+  final int voicePlaybackPosMs;
+  final int voicePlaybackDurMs;
+  final bool isVoicePlaying;
   final List<BadgeDetail> badgeCatalog;
   final bool darkTheme;
   final String accentPalette;
@@ -297,6 +763,13 @@ class AziPlayerState {
   bool get isGoogleUser => authMode == 'google';
   bool get isGuest => authMode == 'guest';
 
+  int get totalAdminPendingCount =>
+      adminPendingRequests.length +
+      adminPendingShortNickRequests.length +
+      adminPendingMedia.length +
+      adminPendingCustomEmojis.length +
+      adminMessageReports.length;
+
   factory AziPlayerState.fromMap(Map<Object?, Object?> map) {
     final rawFavs = map['favoriteTrackKeys'] as List<Object?>? ?? const [];
     final favs = rawFavs.whereType<String>().toSet();
@@ -315,21 +788,6 @@ class AziPlayerState {
     final myProfile =
         rawProfile != null ? PublicProfileModel.fromMap(rawProfile) : null;
 
-    final myReqs = (map['myNicknameRequests'] as List<Object?>? ?? const [])
-        .whereType<Map<Object?, Object?>>()
-        .map(NicknameRequestItem.fromMap)
-        .toList(growable: false);
-
-    final adminReqs = (map['adminPendingRequests'] as List<Object?>? ?? const [])
-        .whereType<Map<Object?, Object?>>()
-        .map(NicknameRequestItem.fromMap)
-        .toList(growable: false);
-
-    final catalog = (map['badgeCatalog'] as List<Object?>? ?? const [])
-        .whereType<Map<Object?, Object?>>()
-        .map(BadgeDetail.fromMap)
-        .toList(growable: false);
-
     return AziPlayerState(
       authMode: (map['authMode'] as String?) ?? 'none',
       currentUid: map['currentUid'] as String?,
@@ -342,9 +800,83 @@ class AziPlayerState {
       lastUnlockedBadgeId: map['lastUnlockedBadgeId'] as String?,
       unlockedBadgeNonce: (map['unlockedBadgeNonce'] as num?)?.toInt() ?? 0,
       myProfile: myProfile,
-      myNicknameRequests: myReqs,
-      adminPendingRequests: adminReqs,
-      badgeCatalog: catalog,
+      myNicknameRequests: (map['myNicknameRequests'] as List<Object?>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(NicknameRequestItem.fromMap)
+          .toList(growable: false),
+      myShortNickAccessRequests:
+          (map['myShortNickAccessRequests'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(ShortNickAccessRequestItem.fromMap)
+              .toList(growable: false),
+      adminPendingRequests:
+          (map['adminPendingRequests'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(NicknameRequestItem.fromMap)
+              .toList(growable: false),
+      adminPendingShortNickRequests:
+          (map['adminPendingShortNickRequests'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(ShortNickAccessRequestItem.fromMap)
+              .toList(growable: false),
+      adminPendingMedia:
+          (map['adminPendingMedia'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(PendingProfileMediaItem.fromMap)
+              .toList(growable: false),
+      chatKeysReady: (map['chatKeysReady'] as bool?) ?? false,
+      incomingChatRequests:
+          (map['incomingChatRequests'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(ChatRequestItem.fromMap)
+              .toList(growable: false),
+      outgoingChatRequests:
+          (map['outgoingChatRequests'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(ChatRequestItem.fromMap)
+              .toList(growable: false),
+      chats: (map['chats'] as List<Object?>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(ChatThreadItem.fromMap)
+          .toList(growable: false),
+      activeChatId: map['activeChatId'] as String?,
+      activeChatPeerUid: map['activeChatPeerUid'] as String?,
+      activeChatFingerprint: (map['activeChatFingerprint'] as String?) ?? '',
+      activeChatMessages:
+          (map['activeChatMessages'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(ChatMessageItem.fromMap)
+              .toList(growable: false),
+      approvedCustomEmojis:
+          (map['approvedCustomEmojis'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(CustomEmojiItem.fromMap)
+              .toList(growable: false),
+      myCustomEmojis:
+          (map['myCustomEmojis'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(CustomEmojiItem.fromMap)
+              .toList(growable: false),
+      adminPendingCustomEmojis:
+          (map['adminPendingCustomEmojis'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(CustomEmojiItem.fromMap)
+              .toList(growable: false),
+      adminMessageReports:
+          (map['adminMessageReports'] as List<Object?>? ?? const [])
+              .whereType<Map<Object?, Object?>>()
+              .map(MessageReportItem.fromMap)
+              .toList(growable: false),
+      isRecordingVoice: (map['isRecordingVoice'] as bool?) ?? false,
+      recordingElapsedMs: (map['recordingElapsedMs'] as num?)?.toInt() ?? 0,
+      playingVoiceMessageId: map['playingVoiceMessageId'] as String?,
+      voicePlaybackPosMs: (map['voicePlaybackPosMs'] as num?)?.toInt() ?? 0,
+      voicePlaybackDurMs: (map['voicePlaybackDurMs'] as num?)?.toInt() ?? 0,
+      isVoicePlaying: (map['isVoicePlaying'] as bool?) ?? false,
+      badgeCatalog: (map['badgeCatalog'] as List<Object?>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(BadgeDetail.fromMap)
+          .toList(growable: false),
       darkTheme: (map['darkTheme'] as bool?) ?? true,
       accentPalette: (map['accentPalette'] as String?) ?? 'platinum',
       sortOrder: (map['sortOrder'] as String?) ?? 'title',
@@ -403,6 +935,7 @@ class AziBridgeController extends ChangeNotifier {
   final Set<String> _missingArtKeys = <String>{};
   final Map<String, Future<Uint8List?>> _artPending =
       <String, Future<Uint8List?>>{};
+  final Map<String, SyncLrcLyrics> _lyricsCache = <String, SyncLrcLyrics>{};
 
   AziPlayerState get state => _state;
   bool get isSigningIn => _isSigningIn;
@@ -418,6 +951,7 @@ class AziBridgeController extends ChangeNotifier {
         _state = AziPlayerState.fromMap(initial);
         notifyListeners();
       }
+      // Never re-run Google Credential Manager check if user is already signed in
       if (!_state.isAuthenticated) {
         await _commands.invokeMethod<void>('attemptAutoSignIn');
       }
@@ -452,7 +986,7 @@ class AziBridgeController extends ChangeNotifier {
         _authError = (res?['message'] as String?) ?? 'Не удалось выполнить вход';
       } else if (status == 'cancelled') {
         _authHint =
-            'Вход отменён. Если окно Google не появилось, добавьте SHA-1 release-ключа в Firebase Console и обновите app/google-services.json.';
+            'Вход отменён. Проверьте, что SHA-1 сборки добавлен в Firebase Console и app/google-services.json актуален.';
       }
     } on PlatformException catch (e) {
       _authError = e.message ?? 'Не удалось выполнить вход';
@@ -494,15 +1028,32 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
-  Future<String?> pickProfileMedia({required String target}) async {
+  Future<(String status, String? message)> pickProfileMediaWithStatus({
+    required String target,
+  }) async {
     try {
       final res = await _commands.invokeMapMethod<Object?, Object?>(
         'pickProfileMedia',
         {'target': target},
       );
-      final status = res?['status'] as String?;
-      if (status == 'error') {
-        return (res?['message'] as String?) ?? 'Не удалось загрузить файл';
+      final status = (res?['status'] as String?) ?? 'cancelled';
+      final msg = res?['message'] as String?;
+      return (status, msg);
+    } catch (e) {
+      return ('error', e.toString());
+    }
+  }
+
+  Future<void> clearProfileBanner() => _invokeVoid('clearProfileBanner');
+
+  Future<String?> approvePendingProfileMedia(String targetUid) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'approvePendingProfileMedia',
+        {'targetUid': targetUid},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось одобрить медиа';
       }
       return null;
     } catch (e) {
@@ -510,7 +1061,23 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
-  Future<void> clearProfileBanner() => _invokeVoid('clearProfileBanner');
+  Future<String?> rejectPendingProfileMedia(
+    String targetUid,
+    String rejectionReason,
+  ) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'rejectPendingProfileMedia',
+        {'targetUid': targetUid, 'rejectionReason': rejectionReason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отклонить медиа';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
 
   Future<List<PublicProfileModel>> searchUsers(String query) async {
     try {
@@ -553,6 +1120,28 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
+  Future<int> createChatMediaTexture({
+    required String cacheKey,
+    required String mediaB64,
+    bool muted = false,
+    bool looping = false,
+  }) async {
+    try {
+      final id = await _commands.invokeMethod<int>(
+        'createChatMediaTexture',
+        {
+          'cacheKey': cacheKey,
+          'mediaB64': mediaB64,
+          'muted': muted,
+          'looping': looping,
+        },
+      );
+      return id ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
   Future<void> disposeVideoBannerTexture(int textureId) async {
     if (textureId < 0) return;
     try {
@@ -561,6 +1150,63 @@ class AziBridgeController extends ChangeNotifier {
         {'textureId': textureId},
       );
     } catch (_) {}
+  }
+
+  Future<String?> submitShortNicknameAccessRequest(String reason) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'submitShortNicknameAccessRequest',
+        {'reason': reason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка отправки запроса';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> cancelShortNickAccessRequest(String requestId) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'cancelShortNickAccessRequest',
+        {'requestId': requestId},
+      );
+    } catch (_) {}
+  }
+
+  Future<String?> approveShortNickAccessRequest(String requestId) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'approveShortNickAccessRequest',
+        {'requestId': requestId},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось одобрить доступ';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> rejectShortNickAccessRequest(
+    String requestId,
+    String rejectionReason,
+  ) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'rejectShortNickAccessRequest',
+        {'requestId': requestId, 'rejectionReason': rejectionReason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отклонить запрос';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
   }
 
   Future<String?> submitNicknameRequest({
@@ -642,6 +1288,24 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
+  Future<String?> setUserVerified({
+    required String targetUid,
+    required bool verified,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'setUserVerified',
+        {'targetUid': targetUid, 'verified': verified},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка обновления верификации';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
   Future<String?> grantBadge({
     required String targetUid,
     required String badgeId,
@@ -689,6 +1353,298 @@ class AziBridgeController extends ChangeNotifier {
 
   Future<void> ackUnlockedBadge() => _invokeVoid('ackUnlockedBadge');
 
+  // === SyncLRC Lyrics ===
+  Future<SyncLrcLyrics> fetchTrackLyrics(AudioTrackItem track) async {
+    final cached = _lyricsCache[track.trackKey];
+    if (cached != null) return cached;
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'fetchTrackLyrics',
+        {
+          'title': track.title,
+          'artist': track.artist,
+          'album': track.album,
+          'durationMs': track.durationMs,
+        },
+      );
+      if (res == null) {
+        return const SyncLrcLyrics(
+          ok: false,
+          mode: 'plain',
+          lines: [],
+          error: 'SyncLRC не вернул ответ.',
+        );
+      }
+      final parsed = SyncLrcLyrics.fromBridgeMap(res);
+      if (parsed.ok) {
+        _lyricsCache[track.trackKey] = parsed;
+      }
+      return parsed;
+    } catch (e) {
+      return SyncLrcLyrics(
+        ok: false,
+        mode: 'plain',
+        lines: const [],
+        error: e.toString(),
+      );
+    }
+  }
+
+  // === E2EE Chat & Custom Emojis ===
+  Future<(String? chatId, String? error)> sendChatRequest(String targetUid) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'sendChatRequest',
+        {'targetUid': targetUid},
+      );
+      if (res?['status'] == 'error') {
+        return (null, (res?['message'] as String?) ?? 'Ошибка отправки заявки');
+      }
+      return (res?['chatId'] as String?, null);
+    } catch (e) {
+      return (null, e.toString());
+    }
+  }
+
+  Future<(String? chatId, String? error)> acceptChatRequest(String requestId) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'acceptChatRequest',
+        {'requestId': requestId},
+      );
+      if (res?['status'] == 'error') {
+        return (null, (res?['message'] as String?) ?? 'Не удалось принять заявку');
+      }
+      return (res?['chatId'] as String?, null);
+    } catch (e) {
+      return (null, e.toString());
+    }
+  }
+
+  Future<void> rejectChatRequest(String requestId) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'rejectChatRequest',
+        {'requestId': requestId},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> openChatRoom({
+    required String chatId,
+    required String peerUid,
+  }) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'openChatRoom',
+        {'chatId': chatId, 'peerUid': peerUid},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> closeChatRoom() => _invokeVoid('closeChatRoom');
+
+  Future<String?> sendChatTextMessage({
+    required String chatId,
+    required String peerUid,
+    required String text,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'sendChatTextMessage',
+        {'chatId': chatId, 'peerUid': peerUid, 'text': text},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отправить сообщение';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<(String status, String? message)> startVoiceRecording() async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'startVoiceRecording',
+      );
+      return (
+        (res?['status'] as String?) ?? 'error',
+        res?['message'] as String?,
+      );
+    } catch (e) {
+      return ('error', e.toString());
+    }
+  }
+
+  Future<String?> stopAndSendVoiceMessage({
+    required String chatId,
+    required String peerUid,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'stopAndSendVoiceMessage',
+        {'chatId': chatId, 'peerUid': peerUid},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отправить голосовое';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> cancelVoiceRecording() => _invokeVoid('cancelVoiceRecording');
+
+  Future<(String status, String? message)> pickAndSendChatVideo({
+    required String chatId,
+    required String peerUid,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'pickAndSendChatVideo',
+        {'chatId': chatId, 'peerUid': peerUid},
+      );
+      return (
+        (res?['status'] as String?) ?? 'cancelled',
+        res?['message'] as String?,
+      );
+    } catch (e) {
+      return ('error', e.toString());
+    }
+  }
+
+  Future<void> playChatVoiceMessage({
+    required String messageId,
+    required String mediaB64,
+  }) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'playChatVoiceMessage',
+        {'messageId': messageId, 'mediaB64': mediaB64},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> stopChatVoiceMessage() => _invokeVoid('stopChatVoiceMessage');
+
+  Future<void> toggleChatReaction({
+    required String chatId,
+    required String messageId,
+    String? reactionValue,
+  }) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'toggleChatReaction',
+        {
+          'chatId': chatId,
+          'messageId': messageId,
+          'reactionValue': reactionValue,
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<(String status, String? message)> pickAndSubmitCustomEmoji(
+    String title,
+  ) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'pickAndSubmitCustomEmoji',
+        {'title': title},
+      );
+      return (
+        (res?['status'] as String?) ?? 'cancelled',
+        res?['message'] as String?,
+      );
+    } catch (e) {
+      return ('error', e.toString());
+    }
+  }
+
+  Future<String?> approveCustomEmoji(String emojiId) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'approveCustomEmoji',
+        {'emojiId': emojiId},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка одобрения';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> rejectCustomEmoji(
+    String emojiId,
+    String rejectionReason,
+  ) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'rejectCustomEmoji',
+        {'emojiId': emojiId, 'rejectionReason': rejectionReason},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка отклонения';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> reportChatMessage({
+    required String chatId,
+    required String messageId,
+    required String reportedUid,
+    required String messageKind,
+    required String disclosedContentPreview,
+    required String reason,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'reportChatMessage',
+        {
+          'chatId': chatId,
+          'messageId': messageId,
+          'reportedUid': reportedUid,
+          'messageKind': messageKind,
+          'disclosedContentPreview': disclosedContentPreview,
+          'reason': reason,
+        },
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Не удалось отправить жалобу';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> resolveMessageReport({
+    required String reportId,
+    required String status,
+    String adminNote = '',
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'resolveMessageReport',
+        {'reportId': reportId, 'status': status, 'adminNote': adminNote},
+      );
+      if (res?['status'] == 'error') {
+        return (res?['message'] as String?) ?? 'Ошибка обработки жалобы';
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  // === Library & Audio ===
   Future<void> requestAudioPermission() => _invokeVoid('requestAudioPermission');
 
   Future<void> refreshTracks() async {

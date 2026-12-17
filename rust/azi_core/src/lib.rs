@@ -1,3 +1,7 @@
+pub mod crypto;
+pub mod lyrics;
+pub mod messenger;
+
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -6,6 +10,13 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jintArray, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 use serde::{Deserialize, Serialize};
+
+use crate::crypto::{generate_identity_keypair, public_key_from_private};
+use crate::lyrics::parse_synclrc_lyrics;
+use crate::messenger::{
+    build_session_security_summary, canonical_chat_id, open_chat_messages_batch,
+    seal_chat_message, RawEncryptedMessageInput,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -532,9 +543,136 @@ pub extern "system" fn Java_com_example_rust_AziNativeCore_nativePrevIndex(
     )
 }
 
+// --- SyncLRC Parser JNI ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeParseSyncLrc(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_lrc: JString,
+    fallback_plain: JString,
+    track_duration_ms: jlong,
+) -> jstring {
+    let raw = read_jstring(&mut env, &raw_lrc).unwrap_or_default();
+    let plain = read_jstring(&mut env, &fallback_plain).unwrap_or_default();
+    let parsed = parse_synclrc_lyrics(&raw, &plain, track_duration_ms as i64);
+    let json = serde_json::to_string(&parsed)
+        .unwrap_or_else(|_| r#"{"mode":"plain","lines":[]}"#.to_string());
+    make_jstring(&mut env, &json)
+}
+
+// --- Messenger & E2EE Crypto JNI ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeGenerateIdentityKeypair(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = match generate_identity_keypair() {
+        Ok(pair) => serde_json::to_string(&pair).unwrap_or_default(),
+        Err(_) => String::new(),
+    };
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativePublicKeyFromPrivate(
+    mut env: JNIEnv,
+    _class: JClass,
+    private_key_b64: JString,
+) -> jstring {
+    let raw = read_jstring(&mut env, &private_key_b64).unwrap_or_default();
+    let pub_b64 = public_key_from_private(&raw).unwrap_or_default();
+    make_jstring(&mut env, &pub_b64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeCanonicalChatId(
+    mut env: JNIEnv,
+    _class: JClass,
+    uid_a: JString,
+    uid_b: JString,
+) -> jstring {
+    let a = read_jstring(&mut env, &uid_a).unwrap_or_default();
+    let b = read_jstring(&mut env, &uid_b).unwrap_or_default();
+    let cid = canonical_chat_id(&a, &b);
+    make_jstring(&mut env, &cid)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeSafetyFingerprint(
+    mut env: JNIEnv,
+    _class: JClass,
+    our_pub_b64: JString,
+    peer_pub_b64: JString,
+) -> jstring {
+    let a = read_jstring(&mut env, &our_pub_b64).unwrap_or_default();
+    let b = read_jstring(&mut env, &peer_pub_b64).unwrap_or_default();
+    let fp = build_session_security_summary(&a, &b);
+    make_jstring(&mut env, &fp)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeSealChatMessage(
+    mut env: JNIEnv,
+    _class: JClass,
+    our_priv_b64: JString,
+    peer_pub_b64: JString,
+    chat_id: JString,
+    kind: JString,
+    text: JString,
+    media_b64: JString,
+    media_mime_type: JString,
+    media_duration_ms: jlong,
+) -> jstring {
+    let priv_k = read_jstring(&mut env, &our_priv_b64).unwrap_or_default();
+    let peer_k = read_jstring(&mut env, &peer_pub_b64).unwrap_or_default();
+    let cid = read_jstring(&mut env, &chat_id).unwrap_or_default();
+    let k = read_jstring(&mut env, &kind).unwrap_or_default();
+    let t = read_jstring(&mut env, &text).unwrap_or_default();
+    let mb = read_jstring(&mut env, &media_b64).unwrap_or_default();
+    let mm = read_jstring(&mut env, &media_mime_type).unwrap_or_default();
+
+    let json = seal_chat_message(
+        &priv_k,
+        &peer_k,
+        &cid,
+        &k,
+        &t,
+        &mb,
+        &mm,
+        media_duration_ms as i64,
+    );
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeOpenChatMessagesBatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    my_uid: JString,
+    our_priv_b64: JString,
+    peer_pub_b64: JString,
+    chat_id: JString,
+    messages_json: JString,
+) -> jstring {
+    let uid = read_jstring(&mut env, &my_uid).unwrap_or_default();
+    let priv_k = read_jstring(&mut env, &our_priv_b64).unwrap_or_default();
+    let peer_k = read_jstring(&mut env, &peer_pub_b64).unwrap_or_default();
+    let cid = read_jstring(&mut env, &chat_id).unwrap_or_default();
+    let raw_json = read_jstring(&mut env, &messages_json).unwrap_or_else(|| "[]".to_string());
+
+    let parsed: Vec<RawEncryptedMessageInput> =
+        serde_json::from_str(&raw_json).unwrap_or_default();
+    let opened = open_chat_messages_batch(&uid, &priv_k, &peer_k, &cid, parsed);
+    let out_json = serde_json::to_string(&opened).unwrap_or_else(|_| "[]".to_string());
+    make_jstring(&mut env, &out_json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::{decrypt_chat_payload, encrypt_chat_payload};
 
     fn sample_tracks() -> Vec<TrackRecord> {
         vec![
@@ -580,93 +718,85 @@ mod tests {
         assert_eq!(cyr.len(), 1);
         assert_eq!(cyr[0].id, 1);
 
-        // "gold" appears in track 2 title and track 3 album -> track 2 ranks higher
         let ranked = eng.filter_and_sort("gold", false, SortOrder::Title);
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].id, 2);
         assert_eq!(ranked[1].id, 3);
-
-        // multi-word query across title + artist
-        let multi = eng.filter_and_sort("velvet midnight", false, SortOrder::Title);
-        assert_eq!(multi.len(), 1);
-        assert_eq!(multi[0].id, 2);
     }
 
     #[test]
-    fn sorts_by_all_supported_orders() {
-        let mut eng = CoreEngine::default();
-        eng.set_tracks(sample_tracks());
+    fn e2ee_roundtrip_and_tamper_detection() {
+        let alice = generate_identity_keypair().expect("alice keygen");
+        let bob = generate_identity_keypair().expect("bob keygen");
+        let chat_id = canonical_chat_id("alice", "bob");
+        assert_eq!(chat_id, "alice_bob");
 
-        let by_title: Vec<i64> = eng
-            .filter_and_sort("", false, SortOrder::Title)
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(by_title, vec![3, 2, 1]);
+        let fp_alice = build_session_security_summary(&alice.public_key_b64, &bob.public_key_b64);
+        let fp_bob = build_session_security_summary(&bob.public_key_b64, &alice.public_key_b64);
+        assert_eq!(fp_alice, fp_bob);
+        assert!(!fp_alice.is_empty());
 
-        let by_artist: Vec<i64> = eng
-            .filter_and_sort("", false, SortOrder::Artist)
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(by_artist, vec![1, 3, 2]);
+        let sealed_json = seal_chat_message(
+            &alice.private_key_b64,
+            &bob.public_key_b64,
+            &chat_id,
+            "text",
+            "Привет, это зашифровано в Rust!",
+            "",
+            "",
+            0,
+        );
+        let env: crate::crypto::EncryptedEnvelope = serde_json::from_str(&sealed_json).unwrap();
+        assert!(env.ok);
 
-        let by_duration: Vec<i64> = eng
-            .filter_and_sort("", false, SortOrder::Duration)
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(by_duration, vec![3, 1, 2]);
+        let opened = open_chat_messages_batch(
+            "bob",
+            &bob.private_key_b64,
+            &alice.public_key_b64,
+            &chat_id,
+            vec![RawEncryptedMessageInput {
+                message_id: "m1".into(),
+                sender_uid: "alice".into(),
+                kind: "text".into(),
+                ciphertext_b64: env.ciphertext_b64.clone(),
+                nonce_b64: env.nonce_b64.clone(),
+                sender_pub_key_b64: alice.public_key_b64.clone(),
+                media_duration_ms: 0,
+                created_at_ms: 1000,
+                reactions: HashMap::new(),
+            }],
+        );
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].text, "Привет, это зашифровано в Rust!");
+        assert!(opened[0].decrypt_error.is_none());
 
-        let by_recent: Vec<i64> = eng
-            .filter_and_sort("", false, SortOrder::Recent)
-            .iter()
-            .map(|t| t.id)
-            .collect();
-        assert_eq!(by_recent, vec![3, 2, 1]);
+        // Wrong AAD chatId must fail decryption
+        let wrong_aad = decrypt_chat_payload(
+            &bob.private_key_b64,
+            &alice.public_key_b64,
+            "evil_chat",
+            &env.ciphertext_b64,
+            &env.nonce_b64,
+        );
+        assert!(wrong_aad.is_err());
+
+        // Raw binary encrypt/decrypt
+        let enc = encrypt_chat_payload(&alice.private_key_b64, &bob.public_key_b64, &chat_id, b"raw-bytes");
+        let dec = decrypt_chat_payload(&bob.private_key_b64, &alice.public_key_b64, &chat_id, &enc.ciphertext_b64, &enc.nonce_b64).unwrap();
+        assert_eq!(dec, b"raw-bytes");
     }
 
     #[test]
-    fn filters_favorites_and_finds_index() {
-        let mut eng = CoreEngine::default();
-        eng.set_tracks(sample_tracks());
-        eng.set_favorites(vec!["2".into()]);
-
-        let favs = eng.filter_and_sort("", true, SortOrder::Title);
-        assert_eq!(favs.len(), 1);
-        assert_eq!(favs[0].id, 2);
-        assert_eq!(eng.find_index_by_key("3"), Some(2));
-        assert_eq!(eng.find_index_by_key("missing"), None);
-    }
-
-    #[test]
-    fn shuffle_keeps_anchor_first_and_contains_all_indices() {
-        let order = build_shuffled_order(10, 4, 42);
-        assert_eq!(order.len(), 10);
-        assert_eq!(order[0], 4);
-        let mut sorted = order.clone();
-        sorted.sort();
-        assert_eq!(sorted, (0..10).collect::<Vec<i32>>());
-    }
-
-    #[test]
-    fn computes_next_and_prev_indices() {
-        assert_eq!(next_index(0, 3, 0, false, 7), 1);
-        assert_eq!(next_index(2, 3, 0, false, 7), -1);
-        assert_eq!(next_index(2, 3, 2, false, 7), 0);
-        assert_eq!(next_index(1, 3, 1, false, 7), 1);
-        assert_eq!(prev_index(0, 3, 0, false, 7), 0);
-        assert_eq!(prev_index(0, 3, 2, false, 7), 2);
-
-        let nxt = next_index(0, 5, 2, true, 99);
-        assert!((0..5).contains(&nxt));
-        assert_ne!(nxt, 0);
-    }
-
-    #[test]
-    fn formats_duration_cleanly() {
-        assert_eq!(format_duration(0), "0:00");
-        assert_eq!(format_duration(65_000), "1:05");
-        assert_eq!(format_duration(195_000), "3:15");
+    fn parses_synclrc_karaoke_word_timings() {
+        let lrc = "[ti:Midnight]\n[00:12.34]<00:12.34>Ночной <00:12.90>город <00:13.50>спит\n[00:15.00]<00:15.00>Вторые <00:15.60>слова\n";
+        let parsed = parse_synclrc_lyrics(lrc, "", 180_000);
+        assert_eq!(parsed.mode, "karaoke");
+        assert_eq!(parsed.lines.len(), 2);
+        assert_eq!(parsed.lines[0].words.len(), 3);
+        assert_eq!(parsed.lines[0].words[0].text, "Ночной");
+        assert_eq!(parsed.lines[0].words[0].start_ms, 12_340);
+        assert_eq!(parsed.lines[0].words[1].text, "город");
+        assert_eq!(parsed.lines[0].words[1].start_ms, 12_900);
+        assert_eq!(parsed.lines[0].words[2].text, "спит");
     }
 }

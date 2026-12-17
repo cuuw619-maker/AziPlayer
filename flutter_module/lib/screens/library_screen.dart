@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/chat_tab.dart';
 import '../screens/profile_tab.dart';
 import '../widgets/azi_logo.dart';
 import '../widgets/azi_svg_icons.dart';
@@ -133,6 +134,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final state = widget.bridge.state;
     final scheme = Theme.of(context).colorScheme;
     final currentTrack = state.currentTrack;
+    final chatBadgeCount = state.incomingChatRequests.length;
+    final adminBadgeCount = state.isChiefAdmin ? state.totalAdminPendingCount : 0;
 
     return Scaffold(
       body: SafeArea(
@@ -143,13 +146,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
             child: Column(
               children: [
                 Expanded(
-                  child: IndexedStack(
-                    index: _tabIndex,
+                  child: _SmoothTabDeck(
+                    activeIndex: _tabIndex,
                     children: [
                       _SongsTab(
                         bridge: widget.bridge,
                         state: state,
                         searchController: _searchController,
+                      ),
+                      ChatTab(
+                        bridge: widget.bridge,
+                        state: state,
                       ),
                       ProfileTab(
                         bridge: widget.bridge,
@@ -196,16 +203,78 @@ class _LibraryScreenState extends State<LibraryScreen> {
               label: 'Песни',
             ),
             NavigationDestination(
-              icon: const Icon(Icons.person_outline_rounded),
-              selectedIcon: Icon(
-                Icons.person_rounded,
-                color: scheme.primary,
+              icon: Badge(
+                isLabelVisible: chatBadgeCount > 0,
+                label: Text('$chatBadgeCount'),
+                child: const Icon(Icons.chat_bubble_outline_rounded),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: chatBadgeCount > 0,
+                label: Text('$chatBadgeCount'),
+                child: Icon(
+                  Icons.chat_bubble_rounded,
+                  color: scheme.primary,
+                ),
+              ),
+              label: 'Чат',
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: adminBadgeCount > 0,
+                label: Text('$adminBadgeCount'),
+                child: const Icon(Icons.person_outline_rounded),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: adminBadgeCount > 0,
+                label: Text('$adminBadgeCount'),
+                child: Icon(
+                  Icons.person_rounded,
+                  color: scheme.primary,
+                ),
               ),
               label: 'Профиль',
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Preserves scroll position & child state across tabs while providing smooth fade + micro-slide transitions.
+class _SmoothTabDeck extends StatelessWidget {
+  const _SmoothTabDeck({
+    required this.activeIndex,
+    required this.children,
+  });
+
+  final int activeIndex;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: List.generate(children.length, (i) {
+        final active = i == activeIndex;
+        return IgnorePointer(
+          ignoring: !active,
+          child: TickerMode(
+            enabled: active,
+            child: AnimatedOpacity(
+              opacity: active ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: AnimatedSlide(
+                offset: active ? Offset.zero : const Offset(0.0, 0.015),
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                child: children[i],
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 }
@@ -439,6 +508,7 @@ class _SongsTab extends StatelessWidget {
       color: scheme.primary,
       onRefresh: bridge.refreshTracks,
       child: ListView.builder(
+        key: const PageStorageKey<String>('songs_tab_list'),
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
@@ -606,6 +676,15 @@ class _TrackTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (isCurrent) ...[
+                  AziEqualizerWave(
+                    isPlaying: isPlaying,
+                    color: scheme.primary,
+                    height: 14,
+                    barCount: 3,
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 IconButton(
                   onPressed: onToggleFavorite,
                   tooltip: isFavorite ? 'Убрать из избранного' : 'В избранное',

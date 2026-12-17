@@ -27,20 +27,20 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string &&
              id.size() >= 1 &&
-             id.size() <= 128 &&
+             id.size() <= 160 &&
              id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidNickname(nick) {
       return nick is string &&
-             nick.size() >= 4 &&
+             nick.size() >= 3 &&
              nick.size() <= 24 &&
              nick.matches('^[a-zA-Z0-9_]+$');
     }
 
     function isValidNicknameLower(nick) {
       return nick is string &&
-             nick.size() >= 4 &&
+             nick.size() >= 3 &&
              nick.size() <= 24 &&
              nick.matches('^[a-z0-9_]+$');
     }
@@ -52,6 +52,10 @@ service cloud.firestore {
 
     function isValidBannerKind(value) {
       return value is string && value in ['none', 'image', 'video'];
+    }
+
+    function isValidPendingMediaType(value) {
+      return value is string && value in ['none', 'avatar', 'banner', 'both'];
     }
 
     function isValidUserPrefs(data) {
@@ -86,7 +90,7 @@ service cloud.firestore {
              ((!('primaryNickname' in data) && !('primaryNicknameLower' in data)) ||
               ('primaryNickname' in data && 'primaryNicknameLower' in data && data.primaryNickname.lower() == data.primaryNicknameLower)) &&
              data.extraNicknames is list &&
-             data.extraNicknames.size() <= 500 &&
+             (data.isAdmin == true ? data.extraNicknames.size() <= 500 : data.extraNicknames.size() <= 5) &&
              (data.extraNicknames.size() == 0 || isValidNickname(data.extraNicknames[0])) &&
              data.searchableNicknames is list &&
              data.searchableNicknames.size() <= 505 &&
@@ -95,6 +99,11 @@ service cloud.firestore {
              data.badges.size() <= 25 &&
              (data.badges.size() == 0 || (data.badges[0] is string && data.badges[0].size() >= 1 && data.badges[0].size() <= 48)) &&
              data.isAdmin is bool &&
+             (!('verified' in data) || data.verified is bool) &&
+             (!('shortNicknameAllowed' in data) || data.shortNicknameAllowed is bool) &&
+             (!('hasPendingMedia' in data) || data.hasPendingMedia is bool) &&
+             (!('pendingMediaType' in data) || isValidPendingMediaType(data.pendingMediaType)) &&
+             (!('pendingMediaRejectedReason' in data) || (data.pendingMediaRejectedReason is string && data.pendingMediaRejectedReason.size() <= 300)) &&
              (!('avatarUpdatedAt' in data) || (data.avatarUpdatedAt is int && data.avatarUpdatedAt >= 0)) &&
              isValidBannerKind(data.bannerKind) &&
              (!('bannerUpdatedAt' in data) || (data.bannerUpdatedAt is int && data.bannerUpdatedAt >= 0)) &&
@@ -146,6 +155,28 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidPendingProfileMedia(data) {
+      return data.userId is string &&
+             isValidId(data.userId) &&
+             (!('requesterDisplayName' in data) || (data.requesterDisplayName is string && data.requesterDisplayName.size() <= 64)) &&
+             (!('hasAvatar' in data) || data.hasAvatar is bool) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 180000)) &&
+             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png'])) &&
+             (!('hasBanner' in data) || data.hasBanner is bool) &&
+             (!('bannerKind' in data) || isValidBannerKind(data.bannerKind)) &&
+             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 720000)) &&
+             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'video/mp4'])) &&
+             (!('bannerWidth' in data) || (data.bannerWidth is int && data.bannerWidth >= 0 && data.bannerWidth <= 1920)) &&
+             (!('bannerHeight' in data) || (data.bannerHeight is int && data.bannerHeight >= 0 && data.bannerHeight <= 1080)) &&
+             (!('bannerDurationMs' in data) || (data.bannerDurationMs is int && data.bannerDurationMs >= 0 && data.bannerDurationMs <= 5500)) &&
+             data.status is string &&
+             data.status == 'pending' &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
     function isValidUsernameClaim(data, nickLower) {
       return isValidNicknameLower(nickLower) &&
              data.uid is string &&
@@ -184,6 +215,47 @@ service cloud.firestore {
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    function canRequestNicknameLength(uid, nick) {
+      let profileData = get(/databases/$(database)/documents/publicProfiles/$(uid)).data;
+      let hasShortAccess = profileData.get('shortNicknameAllowed', false) == true;
+      return (isChiefAdmin() && nick.size() >= 3 && nick.size() <= 24) ||
+             (hasShortAccess && nick.size() >= 3 && nick.size() <= 16) ||
+             (!hasShortAccess && nick.size() >= 4 && nick.size() <= 12);
+    }
+
+    function canRequestNicknameKind(uid, kind) {
+      let profileData = get(/databases/$(database)/documents/publicProfiles/$(uid)).data;
+      return kind == 'primary' ||
+             isChiefAdmin() ||
+             profileData.extraNicknames.size() < 5;
+    }
+
+    function isValidShortNickAccessRequest(data) {
+      return data.requesterUid is string &&
+             isValidId(data.requesterUid) &&
+             data.requesterDisplayName is string &&
+             data.requesterDisplayName.size() >= 1 &&
+             data.requesterDisplayName.size() <= 64 &&
+             data.reason is string &&
+             data.reason.size() >= 3 &&
+             data.reason.size() <= 300 &&
+             data.status is string &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (data.status != 'rejected' || ('rejectionReason' in data && data.rejectionReason is string && data.rejectionReason.size() >= 3)) &&
+             (!('reviewedByUid' in data) || isValidId(data.reviewedByUid)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isChatParticipant(chatId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/chats/$(chatId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
     }
 
     // 1. Private Preferences & PII Vault
@@ -227,13 +299,15 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'displayName', 'extraNicknames', 'searchableNicknames', 'badges', 'isAdmin', 'bannerKind', 'fullListensCount', 'isDiscoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'bio', 'primaryNickname', 'primaryNicknameLower', 'extraNicknames', 'searchableNicknames', 'badges', 'isAdmin', 'avatarUpdatedAt', 'bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'fullListensCount', 'isDiscoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'bio', 'primaryNickname', 'primaryNicknameLower', 'extraNicknames', 'searchableNicknames', 'badges', 'isAdmin', 'verified', 'shortNicknameAllowed', 'hasPendingMedia', 'pendingMediaType', 'pendingMediaRejectedReason', 'avatarUpdatedAt', 'bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'fullListensCount', 'isDiscoverable', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming()) &&
                        incoming().fullListensCount == 0 &&
                        (
                          isChiefAdmin() ||
                          (
                            incoming().isAdmin == false &&
+                           incoming().get('verified', false) == false &&
+                           incoming().get('shortNicknameAllowed', false) == false &&
                            incoming().badges.size() == 0 &&
                            !('primaryNickname' in incoming()) &&
                            !('primaryNicknameLower' in incoming()) &&
@@ -255,13 +329,18 @@ service cloud.firestore {
                          (
                            request.auth.uid == userId &&
                            incoming().isAdmin == existing().isAdmin &&
+                           incoming().get('verified', false) == existing().get('verified', false) &&
+                           incoming().get('shortNicknameAllowed', false) == existing().get('shortNicknameAllowed', false) &&
                            (
                              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
                              incoming().diff(existing()).affectedKeys().hasOnly(['bio', 'updatedAt']) ||
                              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'updatedAt']) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly(['avatarUpdatedAt', 'updatedAt']) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly(['bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'updatedAt']) ||
-                             incoming().diff(existing()).affectedKeys().hasOnly(['avatarUpdatedAt', 'bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['hasPendingMedia', 'pendingMediaType', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['hasPendingMedia', 'pendingMediaType', 'pendingMediaRejectedReason', 'updatedAt']) ||
+                             (
+                               incoming().bannerKind == 'none' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['bannerKind', 'bannerUpdatedAt', 'bannerMimeType', 'updatedAt'])
+                             ) ||
                              (
                                incoming().diff(existing()).affectedKeys().hasOnly(['fullListensCount', 'updatedAt']) &&
                                incoming().fullListensCount == existing().fullListensCount + 1
@@ -316,26 +395,56 @@ service cloud.firestore {
       }
     }
 
-    // 3. Compressed Profile Media Blobs (split from search doc)
+    // 3. Approved Compressed Profile Media Blobs (visible to signed-in users; ONLY Chief Admin promotes new avatar/banner)
     match /profileMedia/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if false;
 
-      allow create: if isSignedIn() &&
-                       isValidId(userId) &&
-                       (request.auth.uid == userId || isChiefAdmin()) &&
+      allow create: if isValidId(userId) &&
                        incoming().userId == userId &&
                        incoming().keys().hasAll(['userId', 'bannerKind', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'avatarBytes', 'avatarMimeType', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'createdAt', 'updatedAt']) &&
-                       isValidProfileMedia(incoming());
+                       isValidProfileMedia(incoming()) &&
+                       isChiefAdmin();
 
-      allow update: if isSignedIn() &&
-                       isValidId(userId) &&
-                       (request.auth.uid == userId || isChiefAdmin()) &&
+      allow update: if isValidId(userId) &&
                        isValidProfileMedia(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['avatarBytes', 'avatarMimeType', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['avatarBytes', 'avatarMimeType', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'updatedAt']) &&
+                       (
+                         isChiefAdmin() ||
+                         (
+                           request.auth.uid == userId &&
+                           incoming().bannerKind == 'none' &&
+                           !('bannerBytes' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
+    }
+
+    // 3b. Pending Profile Media Moderation Queue (Owner & Chief Admin ONLY)
+    match /pendingProfileMedia/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
+      allow list: if isChiefAdmin() && request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'requesterDisplayName', 'hasAvatar', 'avatarBytes', 'avatarMimeType', 'hasBanner', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidPendingProfileMedia(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['userId', 'requesterDisplayName', 'hasAvatar', 'avatarBytes', 'avatarMimeType', 'hasBanner', 'bannerBytes', 'bannerKind', 'bannerMimeType', 'bannerWidth', 'bannerHeight', 'bannerDurationMs', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidPendingProfileMedia(incoming());
 
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isChiefAdmin());
     }
@@ -360,7 +469,47 @@ service cloud.firestore {
       allow delete: if isChiefAdmin() && isValidNicknameLower(nickLower);
     }
 
-    // 5. Nickname Moderation Queue
+    // 5a. Short Nickname Access Requests (Stage 1 before requesting 3-char nickname)
+    match /shortNicknameAccessRequests/{requestId} {
+      allow get: if isSignedIn() &&
+                    isValidId(requestId) &&
+                    (existing().requesterUid == request.auth.uid || isChiefAdmin());
+
+      allow list: if isSignedIn() &&
+                     (isChiefAdmin() || existing().requesterUid == request.auth.uid) &&
+                     request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().requesterUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       !('rejectionReason' in incoming()) &&
+                       !('reviewedByUid' in incoming()) &&
+                       incoming().keys().hasAll(['requesterUid', 'requesterDisplayName', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['requesterUid', 'requesterDisplayName', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidShortNickAccessRequest(incoming());
+
+      allow update: if isChiefAdmin() &&
+                       isValidId(requestId) &&
+                       isValidShortNickAccessRequest(incoming()) &&
+                       existing().status == 'pending' &&
+                       incoming().requesterUid == existing().requesterUid &&
+                       incoming().reason == existing().reason &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().reviewedByUid == request.auth.uid &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedByUid', 'updatedAt']) &&
+                       (
+                         incoming().status == 'rejected' ||
+                         getAfter(/databases/$(database)/documents/publicProfiles/$(existing().requesterUid)).data.shortNicknameAllowed == true
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       ((existing().requesterUid == request.auth.uid && existing().status == 'pending') || isChiefAdmin());
+    }
+
+    // 5b. Nickname Moderation Queue (4..12 default, 3..16 with approved shortNicknameAllowed, max 5 extra)
     match /nicknameRequests/{requestId} {
       allow get: if isSignedIn() &&
                     isValidId(requestId) &&
@@ -379,6 +528,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['requesterUid', 'requesterDisplayName', 'requestedNickname', 'requestedNicknameLower', 'kind', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['requesterUid', 'requesterDisplayName', 'requestedNickname', 'requestedNicknameLower', 'kind', 'requestReason', 'status', 'createdAt', 'updatedAt']) &&
                        isValidNicknameRequest(incoming()) &&
+                       canRequestNicknameLength(request.auth.uid, incoming().requestedNickname) &&
+                       canRequestNicknameKind(request.auth.uid, incoming().kind) &&
                        !exists(/databases/$(database)/documents/usernames/$(incoming().requestedNicknameLower));
 
       allow update: if isChiefAdmin() &&
@@ -401,6 +552,261 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidId(requestId) &&
                        ((existing().requesterUid == request.auth.uid && existing().status == 'pending') || isChiefAdmin());
+    }
+
+    // 6. E2EE Public Key Directory (private X25519 keys stay strictly in Rust/device keystore)
+    match /chatKeys/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               request.auth.uid == userId &&
+                               incoming().uid == request.auth.uid &&
+                               incoming().keys().hasAll(['uid', 'publicKeyB64', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['uid', 'publicKeyB64', 'keyVersion', 'updatedAt']) &&
+                               incoming().publicKeyB64 is string &&
+                               incoming().publicKeyB64.size() >= 32 &&
+                               incoming().publicKeyB64.size() <= 128 &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 7. Chat Requests (zero admin access; strict sender/recipient isolation)
+    match /chatRequests/{requestId} {
+      allow get: if isSignedIn() &&
+                    isValidId(requestId) &&
+                    (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid) &&
+                     request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().fromUid == request.auth.uid &&
+                       incoming().toUid is string &&
+                       isValidId(incoming().toUid) &&
+                       incoming().toUid != request.auth.uid &&
+                       incoming().fromDisplayName is string &&
+                       incoming().fromDisplayName.size() >= 1 &&
+                       incoming().fromDisplayName.size() <= 64 &&
+                       incoming().toDisplayName is string &&
+                       incoming().toDisplayName.size() >= 1 &&
+                       incoming().toDisplayName.size() <= 64 &&
+                       (!('fromNickname' in incoming()) || (incoming().fromNickname is string && incoming().fromNickname.size() <= 32)) &&
+                       (!('toNickname' in incoming()) || (incoming().toNickname is string && incoming().toNickname.size() <= 32)) &&
+                       incoming().chatId is string &&
+                       isValidId(incoming().chatId) &&
+                       incoming().status == 'pending' &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       exists(/databases/$(database)/documents/publicProfiles/$(incoming().toUid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       existing().status == 'pending' &&
+                       existing().toUid == request.auth.uid &&
+                       incoming().fromUid == existing().fromUid &&
+                       incoming().toUid == existing().toUid &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['accepted', 'rejected'] &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       (
+                         incoming().status == 'rejected' ||
+                         existsAfter(/databases/$(database)/documents/chats/$(existing().chatId))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // 8. End-to-End Encrypted 1-on-1 Chats & Ciphertext Messages (strictly participant-only; zero admin read)
+    match /chats/{chatId} {
+      allow get: if isSignedIn() &&
+                    isValidId(chatId) &&
+                    request.auth.uid in existing().participantUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().participantUids &&
+                     request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       incoming().chatId == chatId &&
+                       incoming().participantUids is list &&
+                       incoming().participantUids.size() == 2 &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().acceptedRequestId is string &&
+                       isValidId(incoming().acceptedRequestId) &&
+                       get(/databases/$(database)/documents/chatRequests/$(incoming().acceptedRequestId)).data.toUid == request.auth.uid &&
+                       get(/databases/$(database)/documents/chatRequests/$(incoming().acceptedRequestId)).data.chatId == chatId &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAtMs', 'lastMessageSenderUid', 'lastMessageKind', 'updatedAt']) &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) && isValidId(messageId) && isChatParticipant(chatId);
+        allow list: if isValidId(chatId) && isChatParticipant(chatId) && request.query.limit <= 100;
+
+        allow create: if isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isChatParticipant(chatId) &&
+                         incoming().messageId == messageId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().kind in ['text', 'voice', 'video'] &&
+                         incoming().ciphertextB64 is string &&
+                         incoming().ciphertextB64.size() >= 1 &&
+                         incoming().ciphertextB64.size() <= 920000 &&
+                         incoming().nonceB64 is string &&
+                         incoming().nonceB64.size() >= 12 &&
+                         incoming().nonceB64.size() <= 64 &&
+                         incoming().senderPubKeyB64 is string &&
+                         incoming().senderPubKeyB64.size() >= 32 &&
+                         incoming().senderPubKeyB64.size() <= 128 &&
+                         (!('mediaDurationMs' in incoming()) || (incoming().mediaDurationMs is int && incoming().mediaDurationMs >= 0 && incoming().mediaDurationMs <= 120000)) &&
+                         incoming().reactions is map &&
+                         incoming().reactions.size() == 0 &&
+                         incoming().createdAtMs is int &&
+                         incoming().createdAtMs >= 0 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+
+        // Participants may toggle ONLY their own UID entry inside the reactions map
+        allow update: if isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isChatParticipant(chatId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                         incoming().reactions is map &&
+                         incoming().reactions.size() <= 10 &&
+                         incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) &&
+                         (
+                           !(request.auth.uid in incoming().reactions) ||
+                           (
+                             incoming().reactions[request.auth.uid] is string &&
+                             incoming().reactions[request.auth.uid].size() >= 1 &&
+                             incoming().reactions[request.auth.uid].size() <= 64
+                           )
+                         );
+
+        allow delete: if isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isChatParticipant(chatId) &&
+                         existing().senderUid == request.auth.uid;
+      }
+    }
+
+    // 9. Custom Animated / Static Emojis (Created free by users, public only after Chief Admin approval)
+    match /customEmojis/{emojiId} {
+      allow get: if isSignedIn() &&
+                    isValidId(emojiId) &&
+                    (existing().status == 'approved' || existing().creatorUid == request.auth.uid || isChiefAdmin());
+
+      allow list: if isSignedIn() &&
+                     (existing().status == 'approved' || existing().creatorUid == request.auth.uid || isChiefAdmin()) &&
+                     request.query.limit <= 60;
+
+      allow create: if isSignedIn() &&
+                       isValidId(emojiId) &&
+                       incoming().emojiId == emojiId &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().creatorDisplayName is string &&
+                       incoming().creatorDisplayName.size() >= 1 &&
+                       incoming().creatorDisplayName.size() <= 64 &&
+                       incoming().title is string &&
+                       incoming().title.size() >= 1 &&
+                       incoming().title.size() <= 32 &&
+                       incoming().mediaKind in ['image', 'gif', 'video'] &&
+                       incoming().mimeType in ['image/webp', 'image/gif', 'image/png', 'image/jpeg', 'video/mp4'] &&
+                       incoming().mediaBytes is bytes &&
+                       incoming().mediaBytes.size() >= 16 &&
+                       incoming().mediaBytes.size() <= 300000 &&
+                       incoming().status == 'pending' &&
+                       !('rejectionReason' in incoming()) &&
+                       !('reviewedByUid' in incoming()) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isChiefAdmin() &&
+                       isValidId(emojiId) &&
+                       existing().status == 'pending' &&
+                       incoming().creatorUid == existing().creatorUid &&
+                       incoming().emojiId == existing().emojiId &&
+                       incoming().mediaBytes == existing().mediaBytes &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().reviewedByUid == request.auth.uid &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       (incoming().status != 'rejected' || ('rejectionReason' in incoming() && incoming().rejectionReason is string && incoming().rejectionReason.size() >= 3 && incoming().rejectionReason.size() <= 300)) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedByUid', 'updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(emojiId) &&
+                       (existing().creatorUid == request.auth.uid || isChiefAdmin());
+    }
+
+    // 10. Reported Messages Queue (disclosed explicitly by participant for Chief Admin moderation)
+    match /messageReports/{reportId} {
+      allow get: if isSignedIn() &&
+                    isValidId(reportId) &&
+                    (isChiefAdmin() || existing().reporterUid == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (isChiefAdmin() || existing().reporterUid == request.auth.uid) &&
+                     request.query.limit <= 50;
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == reportId &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().chatId is string &&
+                       isValidId(incoming().chatId) &&
+                       incoming().messageId is string &&
+                       isValidId(incoming().messageId) &&
+                       incoming().reportedUid is string &&
+                       isValidId(incoming().reportedUid) &&
+                       incoming().reason is string &&
+                       incoming().reason.size() >= 3 &&
+                       incoming().reason.size() <= 400 &&
+                       (!('reportedContentPreview' in incoming()) || (incoming().reportedContentPreview is string && incoming().reportedContentPreview.size() <= 1000)) &&
+                       incoming().status == 'pending' &&
+                       !('reviewedByUid' in incoming()) &&
+                       !('adminNote' in incoming()) &&
+                       isChatParticipant(incoming().chatId) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isChiefAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reviewedByUid == request.auth.uid &&
+                       incoming().status in ['reviewed', 'dismissed'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedByUid', 'updatedAt']);
+
+      allow delete: if isChiefAdmin() && isValidId(reportId);
     }
   }
 }

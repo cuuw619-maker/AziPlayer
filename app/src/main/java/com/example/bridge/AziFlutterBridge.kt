@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import android.util.LruCache
 import androidx.core.app.ActivityCompat
@@ -25,19 +26,30 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.data.ArtworkPalette
 import com.example.data.AuthenticatedPrefsStore
+import com.example.data.ChatAudioPlayer
+import com.example.data.ChatRepository
 import com.example.data.LocalAudioRepository
 import com.example.data.LocalGuestPrefsStore
 import com.example.data.PrefsStore
 import com.example.data.ProcessedBanner
 import com.example.data.ProfileMediaProcessor
+import com.example.data.SyncLrcClient
+import com.example.data.SyncLrcFetchResult
 import com.example.data.UserProfileRepository
+import com.example.data.VoiceNoteRecorder
 import com.example.model.AudioTrack
 import com.example.model.BadgeCatalog
+import com.example.model.ChatConversationRecord
+import com.example.model.ChatRequestRecord
 import com.example.model.ChiefAdminConfig
+import com.example.model.CustomEmojiRecord
+import com.example.model.MessageReportRecord
 import com.example.model.NicknameRequest
+import com.example.model.PendingProfileMediaItem
 import com.example.model.ProfileBadgeGrant
 import com.example.model.ProfileMediaPayload
 import com.example.model.PublicProfile
+import com.example.model.ShortNicknameAccessRequest
 import com.example.model.UserPrefs
 import com.example.player.PlaybackController
 import com.example.player.PlaybackSnapshot
@@ -57,11 +69,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AziFlutterBridge(
@@ -76,6 +92,9 @@ class AziFlutterBridge(
     private val audioRepository = LocalAudioRepository(appContext)
     private val playbackController = PlaybackController(appContext)
     private val mediaProcessor = ProfileMediaProcessor(appContext)
+    private val syncLrcClient = SyncLrcClient()
+    private val voiceRecorder = VoiceNoteRecorder(appContext)
+    private val chatAudioPlayer = ChatAudioPlayer(appContext)
     private val videoBannerManager = VideoBannerTextureManager(appContext, textureRegistry)
     private val credentialManager = CredentialManager.create(activity)
     private val auth: FirebaseAuth? = getFirebaseAuthOrNull(appContext)
@@ -89,6 +108,10 @@ class AziFlutterBridge(
         val a = auth
         if (a != null) UserProfileRepository(db, a) else UserProfileRepository(db)
     }
+    private val chatRepo: ChatRepository? = firestore?.let { db ->
+        val a = auth
+        if (a != null) ChatRepository(appContext, db, a) else ChatRepository(appContext, db)
+    }
 
     private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
@@ -100,17 +123,34 @@ class AziFlutterBridge(
     private val paletteCache = object : LruCache<String, ArtworkPalette>(128) {}
     private val missingArtKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val mediaMemoryCache = object : LruCache<String, ProfileMediaPayload>(24) {}
+    private val peerProfileCache = ConcurrentHashMap<String, PublicProfile>()
+    private val lyricsMemoryCache = object : LruCache<String, SyncLrcFetchResult>(32) {}
 
     private var prefsStore: PrefsStore? = null
     private var prefsJob: Job? = null
     private var profileJob: Job? = null
     private var badgesJob: Job? = null
     private var myReqJob: Job? = null
+    private var myShortNickJob: Job? = null
     private var adminReqJob: Job? = null
+    private var adminShortNickJob: Job? = null
+    private var adminPendingMediaJob: Job? = null
     private var authJob: Job? = null
     private var autoSignInJob: Job? = null
+    private var sessionInitJob: Job? = null
     private var playbackJob: Job? = null
     private var listenDoneJob: Job? = null
+
+    // Chat observers
+    private var chatIncomingJob: Job? = null
+    private var chatOutgoingJob: Job? = null
+    private var chatListJob: Job? = null
+    private var chatMessagesJob: Job? = null
+    private var approvedEmojisJob: Job? = null
+    private var myEmojisJob: Job? = null
+    private var adminEmojisJob: Job? = null
+    private var adminReportsJob: Job? = null
+    private var voiceTimerJob: Job? = null
 
     private var allTracks: List<AudioTrack> = emptyList()
     private var trackByKey: Map<String, AudioTrack> = emptyMap()
@@ -130,18 +170,47 @@ class AziFlutterBridge(
     private var lastSavedTrackKey: String? = null
     private var lastWasPlaying: Boolean = false
 
-    // Profile states
-    private var profileStatus: String = "none" // none | loading | ready | error
+    // Profile & Moderation state
+    private var profileStatus: String = "none" // none | loading | ready | error | guest
     private var profileError: String? = null
     private var myProfile: PublicProfile? = null
     private var myBadgeGrants: List<ProfileBadgeGrant> = emptyList()
     private var myProfileMedia: ProfileMediaPayload? = null
+    private var myPendingMedia: PendingProfileMediaItem? = null
     private var myNicknameRequests: List<NicknameRequest> = emptyList()
+    private var myShortNickAccessRequests: List<ShortNicknameAccessRequest> = emptyList()
     private var adminPendingRequests: List<NicknameRequest> = emptyList()
+    private var adminPendingShortNickRequests: List<ShortNicknameAccessRequest> = emptyList()
+    private var adminPendingMediaItems: List<PendingProfileMediaItem> = emptyList()
     private var pendingPickerResult: MethodChannel.Result? = null
+    private var pendingEmojiTitle: String? = null
+    private var pendingChatVideoContext: Pair<String, String>? = null // (chatId, peerUid)
+    private var pendingRecordPermissionResult: MethodChannel.Result? = null
     private var isProcessingMedia: Boolean = false
     private var lastUnlockedBadgeId: String? = null
     private var unlockedBadgeNonce: Long = 0L
+
+    // Chat & E2EE state
+    private var chatKeysReady: Boolean = false
+    private var incomingChatRequests: List<ChatRequestRecord> = emptyList()
+    private var outgoingChatRequests: List<ChatRequestRecord> = emptyList()
+    private var myChats: List<ChatConversationRecord> = emptyList()
+    private var activeChatId: String? = null
+    private var activeChatPeerUid: String? = null
+    private var activeChatFingerprint: String = ""
+    private var activeChatMessages: List<Map<String, Any?>> = emptyList()
+    private var approvedCustomEmojis: List<CustomEmojiRecord> = emptyList()
+    private var myCustomEmojis: List<CustomEmojiRecord> = emptyList()
+    private var adminPendingCustomEmojis: List<CustomEmojiRecord> = emptyList()
+    private var adminMessageReports: List<MessageReportRecord> = emptyList()
+
+    // Voice recording & playback state
+    private var isRecordingVoice: Boolean = false
+    private var recordingElapsedMs: Long = 0L
+    private var playingVoiceMessageId: String? = null
+    private var voicePlaybackPosMs: Int = 0
+    private var voicePlaybackDurMs: Int = 0
+    private var isVoicePlaying: Boolean = false
 
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -181,12 +250,14 @@ class AziFlutterBridge(
                         currentEmail = null
                         currentEmailVerified = false
                         detachProfileObservers()
+                        detachChatObservers()
                         attachGuestSession()
                     } else {
                         currentUid = null
                         currentEmail = null
                         currentEmailVerified = false
                         detachProfileObservers()
+                        detachChatObservers()
                         detachPrefs()
                     }
                     emitState()
@@ -246,9 +317,16 @@ class AziFlutterBridge(
             return
         }
         activeSessionUid = user.uid
-        attachPrefsStore(AuthenticatedPrefsStore(db, user.uid), user.email)
-        attachProfileObservers(user)
-        onAudioPermissionResult(checkAudioPermission())
+        sessionInitJob?.cancel()
+        sessionInitJob = scope.launch {
+            // Ensure Firebase Auth token is fresh before attaching Firestore snapshot queries (fixes PERMISSION_DENIED on re-entry)
+            runCatching { user.getIdToken(false).await() }
+            if (auth?.currentUser?.uid != user.uid) return@launch
+            attachPrefsStore(AuthenticatedPrefsStore(db, user.uid), user.email)
+            attachProfileObservers(user)
+            attachChatObservers(user)
+            onAudioPermissionResult(checkAudioPermission())
+        }
     }
 
     private fun attachGuestSession() {
@@ -262,6 +340,8 @@ class AziFlutterBridge(
 
     private fun detachPrefs() {
         activeSessionUid = null
+        sessionInitJob?.cancel()
+        sessionInitJob = null
         prefsJob?.cancel()
         prefsJob = null
         prefsStore = null
@@ -270,21 +350,72 @@ class AziFlutterBridge(
 
     private fun detachProfileObservers() {
         activeSessionUid = null
+        sessionInitJob?.cancel()
+        sessionInitJob = null
         profileJob?.cancel()
         badgesJob?.cancel()
         myReqJob?.cancel()
+        myShortNickJob?.cancel()
         adminReqJob?.cancel()
+        adminShortNickJob?.cancel()
+        adminPendingMediaJob?.cancel()
         profileJob = null
         badgesJob = null
         myReqJob = null
+        myShortNickJob = null
         adminReqJob = null
+        adminShortNickJob = null
+        adminPendingMediaJob = null
         profileStatus = "none"
         profileError = null
         myProfile = null
         myBadgeGrants = emptyList()
         myProfileMedia = null
+        myPendingMedia = null
         myNicknameRequests = emptyList()
+        myShortNickAccessRequests = emptyList()
         adminPendingRequests = emptyList()
+        adminPendingShortNickRequests = emptyList()
+        adminPendingMediaItems = emptyList()
+    }
+
+    private fun detachChatObservers() {
+        chatIncomingJob?.cancel()
+        chatOutgoingJob?.cancel()
+        chatListJob?.cancel()
+        chatMessagesJob?.cancel()
+        approvedEmojisJob?.cancel()
+        myEmojisJob?.cancel()
+        adminEmojisJob?.cancel()
+        adminReportsJob?.cancel()
+        voiceTimerJob?.cancel()
+        voiceRecorder.cancelRecording()
+        chatAudioPlayer.stop()
+        chatIncomingJob = null
+        chatOutgoingJob = null
+        chatListJob = null
+        chatMessagesJob = null
+        approvedEmojisJob = null
+        myEmojisJob = null
+        adminEmojisJob = null
+        adminReportsJob = null
+        voiceTimerJob = null
+        chatKeysReady = false
+        incomingChatRequests = emptyList()
+        outgoingChatRequests = emptyList()
+        myChats = emptyList()
+        activeChatId = null
+        activeChatPeerUid = null
+        activeChatFingerprint = ""
+        activeChatMessages = emptyList()
+        approvedCustomEmojis = emptyList()
+        myCustomEmojis = emptyList()
+        adminPendingCustomEmojis = emptyList()
+        adminMessageReports = emptyList()
+        isRecordingVoice = false
+        recordingElapsedMs = 0L
+        playingVoiceMessageId = null
+        isVoicePlaying = false
     }
 
     private fun attachPrefsStore(store: PrefsStore, email: String?) {
@@ -324,7 +455,10 @@ class AziFlutterBridge(
         profileJob?.cancel()
         badgesJob?.cancel()
         myReqJob?.cancel()
+        myShortNickJob?.cancel()
         adminReqJob?.cancel()
+        adminShortNickJob?.cancel()
+        adminPendingMediaJob?.cancel()
 
         profileStatus = "loading"
         profileError = null
@@ -341,16 +475,17 @@ class AziFlutterBridge(
             val initialProfile = initRes.getOrNull()
             if (initialProfile != null) {
                 myProfile = initialProfile
+                peerProfileCache[user.uid] = initialProfile
                 profileStatus = "ready"
                 profileError = null
                 emitState()
             }
 
-            // Fetch avatar & banner media cleanly in parallel
             launch {
                 val media = repo.loadProfileMedia(user.uid).getOrNull()
                 myProfileMedia = media
                 if (media != null) mediaMemoryCache.put(user.uid, media)
+                myPendingMedia = repo.loadOwnPendingProfileMedia(user.uid).getOrNull()
                 emitState()
             }
 
@@ -360,22 +495,34 @@ class AziFlutterBridge(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    profileStatus = "error"
-                    profileError = (fsErr ?: error).localizedMessage ?: "Поток профиля прерван."
-                    emitState()
+                    if (auth?.currentUser?.uid == user.uid) {
+                        profileStatus = "error"
+                        profileError = (fsErr ?: error).localizedMessage ?: "Поток профиля прерван."
+                        emitState()
+                    }
                 }
                 .collect { profile ->
                     if (profile != null) {
                         val oldAvatarTs = myProfile?.avatarUpdatedAt
                         val oldBannerTs = myProfile?.bannerUpdatedAt
+                        val oldPendingFlag = myProfile?.hasPendingMedia
                         myProfile = profile
+                        peerProfileCache[user.uid] = profile
                         profileStatus = "ready"
                         profileError = null
-                        if (oldAvatarTs != profile.avatarUpdatedAt || oldBannerTs != profile.bannerUpdatedAt) {
+                        if (oldAvatarTs != profile.avatarUpdatedAt ||
+                            oldBannerTs != profile.bannerUpdatedAt ||
+                            oldPendingFlag != profile.hasPendingMedia
+                        ) {
                             launch {
                                 val refreshed = repo.loadProfileMedia(user.uid).getOrNull()
                                 myProfileMedia = refreshed
                                 if (refreshed != null) mediaMemoryCache.put(user.uid, refreshed)
+                                myPendingMedia = if (profile.hasPendingMedia) {
+                                    repo.loadOwnPendingProfileMedia(user.uid).getOrNull()
+                                } else {
+                                    null
+                                }
                                 emitState()
                             }
                         } else {
@@ -399,10 +546,108 @@ class AziFlutterBridge(
             }
         }
 
+        myShortNickJob = scope.launch {
+            repo.observeMyShortNickAccessRequests(user.uid).collect { reqs ->
+                myShortNickAccessRequests = reqs
+                emitState()
+            }
+        }
+
         if (ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)) {
             adminReqJob = scope.launch {
                 repo.observePendingRequestsForAdmin().collect { pending ->
                     adminPendingRequests = pending
+                    emitState()
+                }
+            }
+            adminShortNickJob = scope.launch {
+                repo.observePendingShortNickAccessForAdmin().collect { pending ->
+                    adminPendingShortNickRequests = pending
+                    emitState()
+                }
+            }
+            adminPendingMediaJob = scope.launch {
+                repo.observePendingProfileMediaForAdmin().collect { pending ->
+                    adminPendingMediaItems = pending
+                    emitState()
+                }
+            }
+        }
+    }
+
+    private fun attachChatObservers(user: FirebaseUser) {
+        val cRepo = chatRepo ?: return
+        val pRepo = profileRepo
+        chatIncomingJob?.cancel()
+        chatOutgoingJob?.cancel()
+        chatListJob?.cancel()
+        approvedEmojisJob?.cancel()
+        myEmojisJob?.cancel()
+        adminEmojisJob?.cancel()
+        adminReportsJob?.cancel()
+
+        scope.launch {
+            val res = cRepo.ensureChatKeysPublished(user.uid)
+            chatKeysReady = res.isSuccess
+            emitState()
+        }
+
+        chatIncomingJob = scope.launch {
+            cRepo.observeIncomingChatRequests(user.uid).collect { list ->
+                incomingChatRequests = list
+                emitState()
+            }
+        }
+        chatOutgoingJob = scope.launch {
+            cRepo.observeOutgoingChatRequests(user.uid).collect { list ->
+                outgoingChatRequests = list
+                emitState()
+            }
+        }
+        chatListJob = scope.launch {
+            cRepo.observeMyChats(user.uid).collect { list ->
+                myChats = list
+                if (pRepo != null) {
+                    launch {
+                        for (chat in list) {
+                            val peerUid = chat.participantUids.firstOrNull { it != user.uid } ?: continue
+                            if (!peerProfileCache.containsKey(peerUid)) {
+                                pRepo.getPublicProfileWithMedia(peerUid).getOrNull()?.let { triple ->
+                                    triple.first?.let { peerProfileCache[peerUid] = it }
+                                    triple.third?.let { mediaMemoryCache.put(peerUid, it) }
+                                }
+                            }
+                        }
+                        emitState()
+                    }
+                } else {
+                    emitState()
+                }
+            }
+        }
+        approvedEmojisJob = scope.launch {
+            cRepo.observeApprovedCustomEmojis().collect { list ->
+                approvedCustomEmojis = list
+                emitState()
+            }
+        }
+        myEmojisJob = scope.launch {
+            cRepo.observeMyCustomEmojis(user.uid).collect { list ->
+                myCustomEmojis = list
+                emitState()
+            }
+        }
+
+        if (ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)) {
+            adminEmojisJob = scope.launch {
+                cRepo.observePendingCustomEmojisForAdmin().collect { list ->
+                    adminPendingCustomEmojis = list
+                    emitState()
+                }
+            }
+            adminReportsJob = scope.launch {
+                cRepo.observeMessageReportsForAdmin().collect { list ->
+                    adminMessageReports = list
                     emitState()
                 }
             }
@@ -467,6 +712,38 @@ class AziFlutterBridge(
         }
     }
 
+    fun onRecordAudioPermissionResult(granted: Boolean) {
+        val cb = pendingRecordPermissionResult
+        pendingRecordPermissionResult = null
+        if (!granted) {
+            cb?.success(mapOf("status" to "denied", "message" to "Нужен доступ к микрофону для записи голосовых сообщений."))
+            return
+        }
+        startVoiceRecorderNow(cb)
+    }
+
+    private fun startVoiceRecorderNow(cb: MethodChannel.Result?) {
+        val res = voiceRecorder.startRecording()
+        if (res.isSuccess) {
+            isRecordingVoice = true
+            recordingElapsedMs = 0L
+            voiceTimerJob?.cancel()
+            voiceTimerJob = scope.launch {
+                while (isActive && voiceRecorder.isRecording) {
+                    recordingElapsedMs = voiceRecorder.currentElapsedMs()
+                    emitState()
+                    delay(120L)
+                }
+            }
+            emitState()
+            cb?.success(mapOf("status" to "recording"))
+        } else {
+            isRecordingVoice = false
+            emitState()
+            cb?.success(mapOf("status" to "error", "message" to (res.exceptionOrNull()?.localizedMessage ?: "Не удалось запустить запись.")))
+        }
+    }
+
     private fun refreshTracks() {
         if (!hasAudioPermission) return
         scope.launch {
@@ -495,13 +772,20 @@ class AziFlutterBridge(
     fun onProfileMediaPicked(target: String, uri: Uri?) {
         val resCallback = pendingPickerResult
         pendingPickerResult = null
+        val emojiTitle = pendingEmojiTitle
+        pendingEmojiTitle = null
+        val chatVideoCtx = pendingChatVideoContext
+        pendingChatVideoContext = null
+
+        val user = auth?.currentUser
         val uid = currentUid
         val repo = profileRepo
+        val cRepo = chatRepo
         if (uri == null) {
             resCallback?.success(mapOf("status" to "cancelled"))
             return
         }
-        if (uid == null || repo == null) {
+        if (user == null || uid == null || repo == null) {
             resCallback?.success(mapOf("status" to "error", "message" to "Требуется вход через Google."))
             return
         }
@@ -510,18 +794,56 @@ class AziFlutterBridge(
             isProcessingMedia = true
             emitState()
             try {
-                if (target == "avatar") {
-                    val processed = mediaProcessor.processAvatar(uri).getOrThrow()
-                    repo.uploadAvatar(uid, processed).getOrThrow()
-                } else {
-                    val processed = mediaProcessor.processBanner(uri).getOrThrow()
-                    repo.uploadBanner(uid, processed).getOrThrow()
+                when (target) {
+                    "custom_emoji" -> {
+                        if (cRepo == null) error("Сервис чата недоступен.")
+                        val processed = mediaProcessor.processCustomEmoji(uri).getOrThrow()
+                        cRepo.submitCustomEmoji(
+                            user = user,
+                            creatorDisplayName = myProfile?.displayName ?: user.displayName ?: "Слушатель",
+                            titleRaw = emojiTitle ?: "Эмодзи",
+                            emoji = processed
+                        ).getOrThrow()
+                        resCallback?.success(mapOf("status" to "pending_review"))
+                    }
+                    "chat_video" -> {
+                        if (cRepo == null || chatVideoCtx == null) error("Чат не выбран.")
+                        val processed = mediaProcessor.processChatVideo(uri).getOrThrow()
+                        cRepo.sendEncryptedMessage(
+                            myUid = uid,
+                            peerUid = chatVideoCtx.second,
+                            chatId = chatVideoCtx.first,
+                            kind = "video",
+                            text = "",
+                            mediaBytes = processed.bytes,
+                            mediaMimeType = processed.mimeType,
+                            mediaDurationMs = processed.durationMs
+                        ).getOrThrow()
+                        resCallback?.success(mapOf("status" to "success"))
+                    }
+                    "avatar" -> {
+                        val processed = mediaProcessor.processAvatar(uri).getOrThrow()
+                        val display = myProfile?.displayName ?: user.displayName ?: "Слушатель"
+                        val immediate = repo.uploadAvatar(uid, display, processed).getOrThrow()
+                        val refreshed = repo.loadProfileMedia(uid).getOrNull()
+                        myProfileMedia = refreshed
+                        if (refreshed != null) mediaMemoryCache.put(uid, refreshed)
+                        myPendingMedia = if (!immediate) repo.loadOwnPendingProfileMedia(uid).getOrNull() else null
+                        emitState()
+                        resCallback?.success(mapOf("status" to if (immediate) "success" else "pending_review"))
+                    }
+                    else -> {
+                        val processed = mediaProcessor.processBanner(uri).getOrThrow()
+                        val display = myProfile?.displayName ?: user.displayName ?: "Слушатель"
+                        val immediate = repo.uploadBanner(uid, display, processed).getOrThrow()
+                        val refreshed = repo.loadProfileMedia(uid).getOrNull()
+                        myProfileMedia = refreshed
+                        if (refreshed != null) mediaMemoryCache.put(uid, refreshed)
+                        myPendingMedia = if (!immediate) repo.loadOwnPendingProfileMedia(uid).getOrNull() else null
+                        emitState()
+                        resCallback?.success(mapOf("status" to if (immediate) "success" else "pending_review"))
+                    }
                 }
-                val refreshed = repo.loadProfileMedia(uid).getOrNull()
-                myProfileMedia = refreshed
-                if (refreshed != null) mediaMemoryCache.put(uid, refreshed)
-                emitState()
-                resCallback?.success(mapOf("status" to "success"))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -544,6 +866,16 @@ class AziFlutterBridge(
                 result.success(buildStateMap())
             }
             "attemptAutoSignIn" -> {
+                val existingUser = auth?.currentUser
+                if (existingUser != null) {
+                    currentUid = existingUser.uid
+                    currentEmail = existingUser.email
+                    currentEmailVerified = existingUser.isEmailVerified
+                    attachAuthenticatedSession(existingUser)
+                    emitState()
+                    result.success(true)
+                    return
+                }
                 autoSignInJob?.cancel()
                 autoSignInJob = attemptAutoSignIn(
                     context = activity,
@@ -608,16 +940,25 @@ class AziFlutterBridge(
                         LocalGuestPrefsStore.setGuestSessionActive(appContext, false)
                         isGuestMode = false
                         detachProfileObservers()
+                        detachChatObservers()
                         detachPrefs()
                         emitState()
                         result.success(true)
                     } else {
-                        signOutUser(credentialManager = credentialManager, scope = scope) {
-                            detachProfileObservers()
-                            detachPrefs()
-                            emitState()
-                            result.success(true)
-                        }
+                        signOutUser(
+                            context = appContext,
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            beforeSignOut = {
+                                detachProfileObservers()
+                                detachChatObservers()
+                                detachPrefs()
+                            },
+                            onSignOutComplete = {
+                                emitState()
+                                result.success(true)
+                            }
+                        )
                     }
                 }
             }
@@ -672,8 +1013,45 @@ class AziFlutterBridge(
                     val refreshed = repo.loadProfileMedia(uid).getOrNull()
                     myProfileMedia = refreshed
                     if (refreshed != null) mediaMemoryCache.put(uid, refreshed)
+                    myPendingMedia = repo.loadOwnPendingProfileMedia(uid).getOrNull()
                     emitState()
                     result.success(true)
+                }
+            }
+            "approvePendingProfileMedia" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val targetUid = call.argument<String>("targetUid") ?: ""
+                if (user == null || repo == null || targetUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Некорректные параметры."))
+                    return
+                }
+                scope.launch {
+                    repo.approvePendingProfileMedia(user, targetUid)
+                        .onSuccess {
+                            mediaMemoryCache.remove(targetUid)
+                            result.success(mapOf("status" to "success"))
+                        }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка одобрения медиа")))
+                        }
+                }
+            }
+            "rejectPendingProfileMedia" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val targetUid = call.argument<String>("targetUid") ?: ""
+                val reason = call.argument<String>("rejectionReason") ?: ""
+                if (user == null || repo == null || targetUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Некорректные параметры."))
+                    return
+                }
+                scope.launch {
+                    repo.rejectPendingProfileMedia(user, targetUid, reason)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отклонения медиа")))
+                        }
                 }
             }
             "searchUsers" -> {
@@ -686,6 +1064,7 @@ class AziFlutterBridge(
                 scope.launch {
                     val found = repo.searchUsers(query).getOrDefault(emptyList())
                     val mapped = found.map { profile ->
+                        peerProfileCache[profile.uid] = profile
                         val cachedMedia = mediaMemoryCache.get(profile.uid)
                             ?: repo.loadProfileMedia(profile.uid).getOrNull()?.also {
                                 mediaMemoryCache.put(profile.uid, it)
@@ -711,6 +1090,7 @@ class AziFlutterBridge(
                     if (profile == null) {
                         result.success(null)
                     } else {
+                        peerProfileCache[uid] = profile
                         val grants = triple.second
                         val media = triple.third
                         if (media != null) {
@@ -747,12 +1127,102 @@ class AziFlutterBridge(
                     }
                 }
             }
+            "createChatMediaTexture" -> {
+                val cacheKey = call.argument<String>("cacheKey") ?: "chat_media"
+                val mediaB64 = call.argument<String>("mediaB64") ?: ""
+                val muted = call.argument<Boolean>("muted") ?: false
+                val looping = call.argument<Boolean>("looping") ?: false
+                if (mediaB64.isBlank()) {
+                    result.success(-1L)
+                    return
+                }
+                scope.launch {
+                    val bytes = runCatching { Base64.decode(mediaB64, Base64.DEFAULT) }.getOrNull()
+                    if (bytes == null || bytes.isEmpty()) {
+                        result.success(-1L)
+                    } else {
+                        val textureId = videoBannerManager.createOrReplaceVideoBanner(
+                            cacheKey = cacheKey,
+                            videoBytes = bytes,
+                            muted = muted,
+                            looping = looping
+                        )
+                        result.success(textureId)
+                    }
+                }
+            }
             "disposeVideoBannerTexture" -> {
                 val textureId = call.argument<Number>("textureId")?.toLong() ?: -1L
                 if (textureId >= 0) {
                     videoBannerManager.releaseTexture(textureId)
                 }
                 result.success(true)
+            }
+            "submitShortNicknameAccessRequest" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val reason = call.argument<String>("reason") ?: ""
+                if (user == null || repo == null) {
+                    result.success(mapOf("status" to "error", "message" to "Требуется аккаунт Google."))
+                    return
+                }
+                scope.launch {
+                    repo.submitShortNicknameAccessRequest(
+                        user = user,
+                        displayName = myProfile?.displayName ?: user.displayName ?: "Слушатель",
+                        reasonRaw = reason
+                    ).onSuccess {
+                        result.success(mapOf("status" to "success"))
+                    }.onFailure { err ->
+                        result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отправки запроса")))
+                    }
+                }
+            }
+            "cancelShortNickAccessRequest" -> {
+                val uid = currentUid
+                val repo = profileRepo
+                val requestId = call.argument<String>("requestId") ?: ""
+                if (uid == null || repo == null || requestId.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                scope.launch {
+                    repo.cancelShortNickAccessRequest(uid, requestId)
+                    result.success(true)
+                }
+            }
+            "approveShortNickAccessRequest" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val requestId = call.argument<String>("requestId") ?: ""
+                if (user == null || repo == null || requestId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    repo.approveShortNickAccessRequest(user, requestId)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка одобрения")))
+                        }
+                }
+            }
+            "rejectShortNickAccessRequest" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val requestId = call.argument<String>("requestId") ?: ""
+                val reason = call.argument<String>("rejectionReason") ?: ""
+                if (user == null || repo == null || requestId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    repo.rejectShortNickAccessRequest(user, requestId, reason)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отклонения")))
+                        }
+                }
             }
             "submitNicknameRequest" -> {
                 val user = auth?.currentUser
@@ -849,6 +1319,23 @@ class AziFlutterBridge(
                         }
                 }
             }
+            "setUserVerified" -> {
+                val user = auth?.currentUser
+                val repo = profileRepo
+                val targetUid = call.argument<String>("targetUid") ?: ""
+                val verified = call.argument<Boolean>("verified") ?: false
+                if (user == null || repo == null || targetUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Некорректные параметры."))
+                    return
+                }
+                scope.launch {
+                    repo.setUserVerified(user, targetUid, verified)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка обновления статуса")))
+                        }
+                }
+            }
             "grantBadge" -> {
                 val user = auth?.currentUser
                 val repo = profileRepo
@@ -895,6 +1382,388 @@ class AziFlutterBridge(
                 emitState()
                 result.success(true)
             }
+            // === SyncLRC Lyrics ===
+            "fetchTrackLyrics" -> {
+                val title = call.argument<String>("title") ?: ""
+                val artist = call.argument<String>("artist") ?: ""
+                val album = call.argument<String>("album") ?: ""
+                val durationMs = call.argument<Number>("durationMs")?.toLong() ?: 0L
+                val cacheKey = "${title.lowercase()}|${artist.lowercase()}|$durationMs"
+                val cached = lyricsMemoryCache.get(cacheKey)
+                if (cached != null) {
+                    result.success(
+                        mapOf(
+                            "ok" to cached.ok,
+                            "sourceTrack" to cached.sourceTrack,
+                            "sourceArtist" to cached.sourceArtist,
+                            "parsedJson" to cached.parsedJson,
+                            "error" to cached.error
+                        )
+                    )
+                    return
+                }
+                scope.launch {
+                    val res = syncLrcClient.fetchWordSyncedLyrics(title, artist, album, durationMs)
+                    if (res.ok) {
+                        lyricsMemoryCache.put(cacheKey, res)
+                    }
+                    result.success(
+                        mapOf(
+                            "ok" to res.ok,
+                            "sourceTrack" to res.sourceTrack,
+                            "sourceArtist" to res.sourceArtist,
+                            "parsedJson" to res.parsedJson,
+                            "error" to res.error
+                        )
+                    )
+                }
+            }
+            // === E2EE Chat & Messenger ===
+            "sendChatRequest" -> {
+                val cRepo = chatRepo
+                val pRepo = profileRepo
+                val me = myProfile
+                val targetUid = call.argument<String>("targetUid") ?: ""
+                if (cRepo == null || pRepo == null || me == null || targetUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Требуется авторизованный профиль."))
+                    return
+                }
+                scope.launch {
+                    val targetProfile = peerProfileCache[targetUid]
+                        ?: pRepo.getPublicProfileWithMedia(targetUid).getOrNull()?.first
+                    if (targetProfile == null) {
+                        result.success(mapOf("status" to "error", "message" to "Профиль пользователя не найден."))
+                        return@launch
+                    }
+                    cRepo.sendChatRequestByUid(me, targetProfile)
+                        .onSuccess { chatId -> result.success(mapOf("status" to "success", "chatId" to chatId)) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отправки заявки")))
+                        }
+                }
+            }
+            "acceptChatRequest" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val requestId = call.argument<String>("requestId") ?: ""
+                if (uid == null || cRepo == null || requestId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    cRepo.acceptChatRequest(uid, requestId)
+                        .onSuccess { chatId -> result.success(mapOf("status" to "success", "chatId" to chatId)) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка принятия заявки")))
+                        }
+                }
+            }
+            "rejectChatRequest" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val requestId = call.argument<String>("requestId") ?: ""
+                if (uid == null || cRepo == null || requestId.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                scope.launch {
+                    cRepo.rejectChatRequest(uid, requestId)
+                    result.success(true)
+                }
+            }
+            "openChatRoom" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val chatId = call.argument<String>("chatId") ?: ""
+                val peerUid = call.argument<String>("peerUid") ?: ""
+                if (uid == null || cRepo == null || chatId.isBlank() || peerUid.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                chatMessagesJob?.cancel()
+                activeChatId = chatId
+                activeChatPeerUid = peerUid
+                activeChatMessages = emptyList()
+                activeChatFingerprint = ""
+                emitState()
+
+                scope.launch {
+                    activeChatFingerprint = cRepo.computeSafetyFingerprint(uid, peerUid)
+                    emitState()
+                }
+                chatMessagesJob = scope.launch {
+                    cRepo.observeDecryptedMessages(uid, peerUid, chatId).collect { messages ->
+                        activeChatMessages = messages
+                        emitState()
+                    }
+                }
+                result.success(true)
+            }
+            "closeChatRoom" -> {
+                chatMessagesJob?.cancel()
+                chatMessagesJob = null
+                voiceTimerJob?.cancel()
+                voiceRecorder.cancelRecording()
+                isRecordingVoice = false
+                recordingElapsedMs = 0L
+                chatAudioPlayer.stop { playingId, pos, dur, isPl ->
+                    playingVoiceMessageId = playingId
+                    voicePlaybackPosMs = pos
+                    voicePlaybackDurMs = dur
+                    isVoicePlaying = isPl
+                }
+                activeChatId = null
+                activeChatPeerUid = null
+                activeChatFingerprint = ""
+                activeChatMessages = emptyList()
+                emitState()
+                result.success(true)
+            }
+            "sendChatTextMessage" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val chatId = call.argument<String>("chatId") ?: ""
+                val peerUid = call.argument<String>("peerUid") ?: ""
+                val text = call.argument<String>("text") ?: ""
+                if (uid == null || cRepo == null || chatId.isBlank() || peerUid.isBlank() || text.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Пустое сообщение или нет сессии."))
+                    return
+                }
+                scope.launch {
+                    cRepo.sendEncryptedMessage(
+                        myUid = uid,
+                        peerUid = peerUid,
+                        chatId = chatId,
+                        kind = "text",
+                        text = text.trim(),
+                        mediaBytes = null,
+                        mediaMimeType = "",
+                        mediaDurationMs = 0L
+                    ).onSuccess {
+                        result.success(mapOf("status" to "success"))
+                    }.onFailure { err ->
+                        result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка шифрования/отправки")))
+                    }
+                }
+            }
+            "startVoiceRecording" -> {
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingRecordPermissionResult = result
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQ_RECORD_AUDIO_PERMISSION
+                    )
+                    return
+                }
+                startVoiceRecorderNow(result)
+            }
+            "stopAndSendVoiceMessage" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val chatId = call.argument<String>("chatId") ?: ""
+                val peerUid = call.argument<String>("peerUid") ?: ""
+                voiceTimerJob?.cancel()
+                isRecordingVoice = false
+                recordingElapsedMs = 0L
+                emitState()
+                if (uid == null || cRepo == null || chatId.isBlank() || peerUid.isBlank()) {
+                    voiceRecorder.cancelRecording()
+                    result.success(mapOf("status" to "error", "message" to "Нет активного чата."))
+                    return
+                }
+                scope.launch {
+                    val recRes = voiceRecorder.stopAndCollect()
+                    recRes.onSuccess { note ->
+                        cRepo.sendEncryptedMessage(
+                            myUid = uid,
+                            peerUid = peerUid,
+                            chatId = chatId,
+                            kind = "voice",
+                            text = "",
+                            mediaBytes = note.bytes,
+                            mediaMimeType = note.mimeType,
+                            mediaDurationMs = note.durationMs
+                        ).onSuccess {
+                            result.success(mapOf("status" to "success"))
+                        }.onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отправки голосового")))
+                        }
+                    }.onFailure { err ->
+                        result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка записи голоса")))
+                    }
+                }
+            }
+            "cancelVoiceRecording" -> {
+                voiceTimerJob?.cancel()
+                voiceRecorder.cancelRecording()
+                isRecordingVoice = false
+                recordingElapsedMs = 0L
+                emitState()
+                result.success(true)
+            }
+            "pickAndSendChatVideo" -> {
+                val chatId = call.argument<String>("chatId") ?: ""
+                val peerUid = call.argument<String>("peerUid") ?: ""
+                if (currentUid == null || chatId.isBlank() || peerUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Чат не активен."))
+                    return
+                }
+                if (pendingPickerResult != null) {
+                    result.success(mapOf("status" to "busy"))
+                    return
+                }
+                pendingChatVideoContext = chatId to peerUid
+                pendingPickerResult = result
+                onLaunchMediaPicker("chat_video", true)
+            }
+            "playChatVoiceMessage" -> {
+                val msgId = call.argument<String>("messageId") ?: ""
+                val mediaB64 = call.argument<String>("mediaB64") ?: ""
+                if (msgId.isBlank() || mediaB64.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                val bytes = runCatching { Base64.decode(mediaB64, Base64.DEFAULT) }.getOrNull()
+                if (bytes == null || bytes.isEmpty()) {
+                    result.success(false)
+                    return
+                }
+                runCatching {
+                    chatAudioPlayer.playBytes(msgId, bytes) { playingId, pos, dur, isPl ->
+                        playingVoiceMessageId = playingId
+                        voicePlaybackPosMs = pos
+                        voicePlaybackDurMs = dur
+                        isVoicePlaying = isPl
+                        emitState()
+                    }
+                }
+                result.success(true)
+            }
+            "stopChatVoiceMessage" -> {
+                chatAudioPlayer.stop { playingId, pos, dur, isPl ->
+                    playingVoiceMessageId = playingId
+                    voicePlaybackPosMs = pos
+                    voicePlaybackDurMs = dur
+                    isVoicePlaying = isPl
+                    emitState()
+                }
+                result.success(true)
+            }
+            "toggleChatReaction" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val chatId = call.argument<String>("chatId") ?: ""
+                val messageId = call.argument<String>("messageId") ?: ""
+                val reactionValue = call.argument<String>("reactionValue")
+                if (uid == null || cRepo == null || chatId.isBlank() || messageId.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                scope.launch {
+                    cRepo.toggleReaction(uid, chatId, messageId, reactionValue)
+                    result.success(true)
+                }
+            }
+            "pickAndSubmitCustomEmoji" -> {
+                val title = call.argument<String>("title")?.trim().orEmpty()
+                if (currentUid == null) {
+                    result.success(mapOf("status" to "error", "message" to "Требуется вход через Google."))
+                    return
+                }
+                if (title.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Введите название для эмодзи."))
+                    return
+                }
+                if (pendingPickerResult != null) {
+                    result.success(mapOf("status" to "busy"))
+                    return
+                }
+                pendingEmojiTitle = title
+                pendingPickerResult = result
+                onLaunchMediaPicker("custom_emoji", true)
+            }
+            "approveCustomEmoji" -> {
+                val user = auth?.currentUser
+                val cRepo = chatRepo
+                val emojiId = call.argument<String>("emojiId") ?: ""
+                if (user == null || cRepo == null || emojiId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    cRepo.approveCustomEmoji(user, emojiId)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка одобрения")))
+                        }
+                }
+            }
+            "rejectCustomEmoji" -> {
+                val user = auth?.currentUser
+                val cRepo = chatRepo
+                val emojiId = call.argument<String>("emojiId") ?: ""
+                val reason = call.argument<String>("rejectionReason") ?: ""
+                if (user == null || cRepo == null || emojiId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    cRepo.rejectCustomEmoji(user, emojiId, reason)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отклонения")))
+                        }
+                }
+            }
+            "reportChatMessage" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val chatId = call.argument<String>("chatId") ?: ""
+                val messageId = call.argument<String>("messageId") ?: ""
+                val reportedUid = call.argument<String>("reportedUid") ?: ""
+                val messageKind = call.argument<String>("messageKind") ?: "text"
+                val preview = call.argument<String>("disclosedContentPreview") ?: ""
+                val reason = call.argument<String>("reason") ?: ""
+                if (uid == null || cRepo == null || chatId.isBlank() || messageId.isBlank() || reportedUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Некорректные данные жалобы."))
+                    return
+                }
+                scope.launch {
+                    cRepo.reportMessage(
+                        myUid = uid,
+                        chatId = chatId,
+                        messageId = messageId,
+                        reportedUid = reportedUid,
+                        messageKind = messageKind,
+                        disclosedContentPreview = preview,
+                        reasonRaw = reason
+                    ).onSuccess {
+                        result.success(mapOf("status" to "success"))
+                    }.onFailure { err ->
+                        result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отправки жалобы")))
+                    }
+                }
+            }
+            "resolveMessageReport" -> {
+                val user = auth?.currentUser
+                val cRepo = chatRepo
+                val reportId = call.argument<String>("reportId") ?: ""
+                val status = call.argument<String>("status") ?: "reviewed"
+                val adminNote = call.argument<String>("adminNote") ?: ""
+                if (user == null || cRepo == null || reportId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Недоступно."))
+                    return
+                }
+                scope.launch {
+                    cRepo.resolveMessageReport(user, reportId, status, adminNote)
+                        .onSuccess { result.success(mapOf("status" to "success")) }
+                        .onFailure { err ->
+                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка обработки жалобы")))
+                        }
+                }
+            }
+            // === Player & Library ===
             "requestAudioPermission" -> {
                 requestPermissions()
                 result.success(true)
@@ -1122,6 +1991,24 @@ class AziFlutterBridge(
         "qualityLabel" to track.qualityLabel
     )
 
+    private fun buildChatThreadMap(chat: ChatConversationRecord): Map<String, Any?> {
+        val peerUid = chat.participantUids.firstOrNull { it != currentUid } ?: ""
+        val peerProf = peerProfileCache[peerUid]
+        val peerMedia = mediaMemoryCache.get(peerUid)
+        return mapOf(
+            "chatId" to chat.chatId,
+            "peerUid" to peerUid,
+            "peerDisplayName" to (peerProf?.displayName ?: "Собеседник"),
+            "peerNickname" to peerProf?.primaryNickname,
+            "peerVerified" to (peerProf?.let { it.verified || it.isAdmin } == true),
+            "peerIsAdmin" to (peerProf?.isAdmin == true),
+            "peerAvatarBytes" to peerMedia?.avatarBytes,
+            "lastMessageAtMs" to chat.lastMessageAtMs,
+            "lastMessageSenderUid" to chat.lastMessageSenderUid,
+            "lastMessageKind" to chat.lastMessageKind
+        )
+    }
+
     private fun buildStateMap(): Map<String, Any?> {
         val authMode = when {
             currentUid != null -> "google"
@@ -1146,14 +2033,34 @@ class AziFlutterBridge(
             "myProfile" to myProfile?.toBridgeMap(
                 badgeGrants = myBadgeGrants,
                 avatarBytes = myProfileMedia?.avatarBytes,
-                bannerBytes = myProfileMedia?.bannerBytes
+                bannerBytes = myProfileMedia?.bannerBytes,
+                pendingAvatarBytes = myPendingMedia?.avatarBytes,
+                pendingBannerBytes = myPendingMedia?.bannerBytes,
+                pendingBannerKind = myPendingMedia?.bannerKind
             ),
             "myNicknameRequests" to myNicknameRequests.map { it.toBridgeMap() },
-            "adminPendingRequests" to if (isChiefAdmin) {
-                adminPendingRequests.map { it.toBridgeMap() }
-            } else {
-                emptyList()
-            },
+            "myShortNickAccessRequests" to myShortNickAccessRequests.map { it.toBridgeMap() },
+            "adminPendingRequests" to if (isChiefAdmin) adminPendingRequests.map { it.toBridgeMap() } else emptyList(),
+            "adminPendingShortNickRequests" to if (isChiefAdmin) adminPendingShortNickRequests.map { it.toBridgeMap() } else emptyList(),
+            "adminPendingMedia" to if (isChiefAdmin) adminPendingMediaItems.map { it.toBridgeMap() } else emptyList(),
+            "chatKeysReady" to chatKeysReady,
+            "incomingChatRequests" to incomingChatRequests.map { it.toBridgeMap() },
+            "outgoingChatRequests" to outgoingChatRequests.map { it.toBridgeMap() },
+            "chats" to myChats.map(::buildChatThreadMap),
+            "activeChatId" to activeChatId,
+            "activeChatPeerUid" to activeChatPeerUid,
+            "activeChatFingerprint" to activeChatFingerprint,
+            "activeChatMessages" to activeChatMessages,
+            "approvedCustomEmojis" to approvedCustomEmojis.map { it.toBridgeMap() },
+            "myCustomEmojis" to myCustomEmojis.map { it.toBridgeMap() },
+            "adminPendingCustomEmojis" to if (isChiefAdmin) adminPendingCustomEmojis.map { it.toBridgeMap() } else emptyList(),
+            "adminMessageReports" to if (isChiefAdmin) adminMessageReports.map { it.toBridgeMap() } else emptyList(),
+            "isRecordingVoice" to isRecordingVoice,
+            "recordingElapsedMs" to recordingElapsedMs,
+            "playingVoiceMessageId" to playingVoiceMessageId,
+            "voicePlaybackPosMs" to voicePlaybackPosMs,
+            "voicePlaybackDurMs" to voicePlaybackDurMs,
+            "isVoicePlaying" to isVoicePlaying,
             "badgeCatalog" to BadgeCatalog.PRESETS.map { entry ->
                 mapOf(
                     "badgeId" to entry.badgeId,
@@ -1190,13 +2097,28 @@ class AziFlutterBridge(
     fun release() {
         runCatching { appContext.contentResolver.unregisterContentObserver(volumeObserver) }
         videoBannerManager.releaseAll()
+        chatAudioPlayer.stop()
+        voiceRecorder.cancelRecording()
+        voiceTimerJob?.cancel()
         autoSignInJob?.cancel()
+        sessionInitJob?.cancel()
         authJob?.cancel()
         prefsJob?.cancel()
         profileJob?.cancel()
         badgesJob?.cancel()
         myReqJob?.cancel()
+        myShortNickJob?.cancel()
         adminReqJob?.cancel()
+        adminShortNickJob?.cancel()
+        adminPendingMediaJob?.cancel()
+        chatIncomingJob?.cancel()
+        chatOutgoingJob?.cancel()
+        chatListJob?.cancel()
+        chatMessagesJob?.cancel()
+        approvedEmojisJob?.cancel()
+        myEmojisJob?.cancel()
+        adminEmojisJob?.cancel()
+        adminReportsJob?.cancel()
         playbackJob?.cancel()
         listenDoneJob?.cancel()
         playbackController.release()
@@ -1209,5 +2131,6 @@ class AziFlutterBridge(
         private const val METHOD_CHANNEL = "com.azi.player/commands"
         private const val EVENT_CHANNEL = "com.azi.player/events"
         const val REQ_AUDIO_PERMISSION = 4091
+        const val REQ_RECORD_AUDIO_PERMISSION = 4093
     }
 }

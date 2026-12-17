@@ -77,6 +77,21 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private const val AUTH_PREFS = "azi_auth_session_flags"
+private const val KEY_AUTO_SIGN_IN_BLOCKED = "auto_signin_blocked_until_manual"
+
+fun isAutoSignInBlocked(context: Context): Boolean {
+    return context.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_AUTO_SIGN_IN_BLOCKED, false)
+}
+
+fun setAutoSignInBlocked(context: Context, blocked: Boolean) {
+    context.getSharedPreferences(AUTH_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_AUTO_SIGN_IN_BLOCKED, blocked)
+        .apply()
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -88,8 +103,15 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return null
     }
+    // Never invoke Credential Manager again if Firebase already holds a persisted authenticated user
     if (auth.currentUser != null) {
+        setAutoSignInBlocked(context, false)
         onAuthSuccess()
+        return null
+    }
+    // Do not nag user after explicit sign-out or after one silent attempt already checked this install/session
+    if (isAutoSignInBlocked(context)) {
+        onUnauthenticated()
         return null
     }
     val activity = context.findActivity() ?: run {
@@ -115,13 +137,17 @@ fun attemptAutoSignIn(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                setAutoSignInBlocked(context, false)
                 onAuthSuccess()
             } else {
+                setAutoSignInBlocked(context, true)
                 onUnauthenticated()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            // Avoid nagging on every cold restart when no silent credential matched
+            setAutoSignInBlocked(context, true)
             onUnauthenticated()
         }
     }
@@ -155,6 +181,11 @@ fun onGoogleSignInClicked(
         onAuthError("Вход через Google недоступен: отсутствует конфигурация Firebase (app/google-services.json).")
         return
     }
+    if (auth.currentUser != null) {
+        setAutoSignInBlocked(context, false)
+        onAuthSuccess()
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
@@ -174,6 +205,7 @@ fun onGoogleSignInClicked(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                setAutoSignInBlocked(context, false)
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type")
@@ -191,10 +223,15 @@ fun onGoogleSignInClicked(
 }
 
 fun signOutUser(
+    context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    beforeSignOut: () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
+    setAutoSignInBlocked(context, true)
+    // Detach ALL Firestore snapshot listeners BEFORE revoking auth credentials to prevent PERMISSION_DENIED!
+    beforeSignOut()
     scope.launch {
         withContext(NonCancellable) {
             try {

@@ -167,8 +167,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Песни'), findsWidgets);
+    expect(find.text('Чат'), findsWidgets);
     expect(find.text('Профиль'), findsWidgets);
     expect(find.text('Monochrome Pulse'), findsOneWidget);
+
+    await tester.tap(find.text('Чат').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Защищённый мессенджер'), findsOneWidget);
 
     await tester.tap(find.text('Профиль').last);
     await tester.pumpAndSettle();
@@ -178,11 +184,23 @@ void main() {
     expect(find.text('Платина'), findsOneWidget);
   });
 
-  test('AziPlayerState reads googleSignInAvailable flag', () {
+  test('AziPlayerState reads googleSignInAvailable flag and SyncLRC lyrics', () {
     final disabled = AziPlayerState.fromMap({
       'authMode': 'none',
       'googleSignInAvailable': false,
     });
     expect(disabled.googleSignInAvailable, isFalse);
+
+    final lyrics = SyncLrcLyrics.fromBridgeMap({
+      'ok': true,
+      'sourceTrack': 'herons',
+      'sourceArtist': 'ONDA ANDAR',
+      'parsedJson':
+          '{"mode":"karaoke","lines":[{"startMs":1000,"endMs":2500,"text":"hello world","words":[{"text":"hello","startMs":1000,"endMs":1600},{"text":"world","startMs":1600,"endMs":2500}]}]}',
+    });
+    expect(lyrics.ok, isTrue);
+    expect(lyrics.mode, 'karaoke');
+    expect(lyrics.lines.first.words.length, 2);
+    expect(lyrics.lines.first.words.last.text, 'world');
   });
 }

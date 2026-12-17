@@ -73,9 +73,18 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
           themeAnimationDuration: const Duration(milliseconds: 260),
           themeAnimationCurve: Curves.easeOutCubic,
           home: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
+            duration: const Duration(milliseconds: 320),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.985, end: 1.0).animate(animation),
+                  child: child,
+                ),
+              );
+            },
             child: state.isAuthenticated
                 ? LibraryScreen(
                     key: const ValueKey<String>('library'),

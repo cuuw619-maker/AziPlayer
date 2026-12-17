@@ -343,7 +343,7 @@ class PlaybackController(context: Context) {
                         }
                     }
                 }
-                delay(180L)
+                delay(75L)
             }
         }
     }

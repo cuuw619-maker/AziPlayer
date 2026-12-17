@@ -37,12 +37,12 @@
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp set on document creation via FieldValue.serverTimestamp()."
+          "description": "Server timestamp set on document creation."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp updated on every write via FieldValue.serverTimestamp()."
+          "description": "Server timestamp updated on every write."
         }
       },
       "required": [
@@ -56,80 +56,37 @@
     },
     "PublicProfile": {
       "title": "PublicProfile",
-      "description": "Discoverable user profile excluding PII: display name, moderated nicknames, badges, listen count, and banner indicators.",
+      "description": "Discoverable user profile excluding PII: display name, verified flag, short nickname access, moderated nicknames, badges, listen count, and media moderation status.",
       "type": "object",
       "properties": {
-        "uid": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "primaryNickname": { "type": "string" },
+        "primaryNicknameLower": { "type": "string" },
+        "extraNicknames": { "type": "array" },
+        "searchableNicknames": { "type": "array" },
+        "badges": { "type": "array" },
+        "isAdmin": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "shortNicknameAllowed": { "type": "boolean" },
+        "hasPendingMedia": { "type": "boolean" },
+        "pendingMediaType": {
           "type": "string",
-          "description": "Firebase Auth UID matching the document ID."
+          "enum": ["none", "avatar", "banner", "both"]
         },
-        "displayName": {
-          "type": "string",
-          "description": "User-editable display name (1..64 characters)."
-        },
-        "bio": {
-          "type": "string",
-          "description": "Optional short profile bio (0..240 characters)."
-        },
-        "primaryNickname": {
-          "type": "string",
-          "description": "Optional approved primary nickname (4..24 chars, ^[a-zA-Z0-9_]+$)."
-        },
-        "primaryNicknameLower": {
-          "type": "string",
-          "description": "Lowercase normalized primary nickname for case-insensitive prefix search."
-        },
-        "extraNicknames": {
-          "type": "array",
-          "description": "Moderated additional nicknames (bounded array)."
-        },
-        "searchableNicknames": {
-          "type": "array",
-          "description": "Lowercase confirmed nicknames (primary + extra) for user search."
-        },
-        "badges": {
-          "type": "array",
-          "description": "Badge codes assigned to this profile (admin, listener_100, custom grants)."
-        },
-        "isAdmin": {
-          "type": "boolean",
-          "description": "True only for verified chief admin email leonidleon582@gmail.com."
-        },
-        "avatarUpdatedAt": {
-          "type": "integer",
-          "description": "Epoch millis cache buster when avatar binary changes."
-        },
+        "pendingMediaRejectedReason": { "type": "string" },
+        "avatarUpdatedAt": { "type": "integer" },
         "bannerKind": {
           "type": "string",
-          "enum": ["none", "image", "video"],
-          "description": "Active banner media type."
+          "enum": ["none", "image", "video"]
         },
-        "bannerUpdatedAt": {
-          "type": "integer",
-          "description": "Epoch millis cache buster when banner binary changes."
-        },
-        "bannerMimeType": {
-          "type": "string",
-          "description": "Optional MIME type of the active banner."
-        },
-        "fullListensCount": {
-          "type": "integer",
-          "description": "Completed full listens count (>=95% without forward skipping)."
-        },
-        "isDiscoverable": {
-          "type": "boolean",
-          "description": "Always true on public profiles to enforce bounded directory and search list queries."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set on profile creation."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp updated on profile modification."
-        }
+        "bannerUpdatedAt": { "type": "integer" },
+        "bannerMimeType": { "type": "string" },
+        "fullListensCount": { "type": "integer" },
+        "isDiscoverable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "uid",
@@ -150,248 +107,265 @@
       "description": "Rich badge record granted by the chief admin or unlocked via 100 full listens.",
       "type": "object",
       "properties": {
-        "badgeId": {
-          "type": "string",
-          "description": "Badge identifier matching the subcollection document ID."
-        },
-        "title": {
-          "type": "string",
-          "description": "Human-readable badge title."
-        },
-        "description": {
-          "type": "string",
-          "description": "Short explanation of how the badge was earned or granted."
-        },
-        "iconKey": {
-          "type": "string",
-          "description": "Visual badge glyph preset identifier."
-        },
-        "grantedByUid": {
-          "type": "string",
-          "description": "UID of the chief admin who granted it, or owner UID for automatic listener_100 unlock."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when badge was granted."
-        }
+        "badgeId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "grantedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "badgeId",
-        "title",
-        "description",
-        "iconKey",
-        "grantedByUid",
-        "createdAt"
-      ]
+      "required": ["badgeId", "title", "description", "iconKey", "grantedByUid", "createdAt"]
     },
     "ProfileMedia": {
       "title": "ProfileMedia",
-      "description": "Compressed binary avatar and banner (static image or <=5s muted H.264 video loop) stored as Firestore Blobs under 1 MiB total document size.",
+      "description": "Approved compressed binary avatar and banner stored as Firestore Blobs.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "avatarBytes": {
-          "type": "string",
-          "format": "byte",
-          "description": "Compressed WebP/JPEG avatar Blob (<= 180 KB)."
-        },
-        "avatarMimeType": {
-          "type": "string",
-          "enum": ["image/jpeg", "image/webp", "image/png"],
-          "description": "Avatar MIME type."
-        },
-        "bannerBytes": {
-          "type": "string",
-          "format": "byte",
-          "description": "Compressed photo or muted <=5s MP4 video loop Blob (<= 720 KB)."
-        },
-        "bannerKind": {
-          "type": "string",
-          "enum": ["none", "image", "video"],
-          "description": "Banner media category."
-        },
-        "bannerMimeType": {
-          "type": "string",
-          "enum": ["image/jpeg", "image/webp", "video/mp4"],
-          "description": "Banner MIME type."
-        },
-        "bannerWidth": {
-          "type": "integer",
-          "description": "Normalized banner width in pixels."
-        },
-        "bannerHeight": {
-          "type": "integer",
-          "description": "Normalized banner height in pixels."
-        },
-        "bannerDurationMs": {
-          "type": "integer",
-          "description": "Video banner duration in milliseconds (<= 5500)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server update timestamp."
-        }
+        "userId": { "type": "string" },
+        "avatarBytes": { "type": "string", "format": "byte" },
+        "avatarMimeType": { "type": "string", "enum": ["image/jpeg", "image/webp", "image/png"] },
+        "bannerBytes": { "type": "string", "format": "byte" },
+        "bannerKind": { "type": "string", "enum": ["none", "image", "video"] },
+        "bannerMimeType": { "type": "string", "enum": ["image/jpeg", "image/webp", "video/mp4"] },
+        "bannerWidth": { "type": "integer" },
+        "bannerHeight": { "type": "integer" },
+        "bannerDurationMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "bannerKind",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "bannerKind", "createdAt", "updatedAt"]
+    },
+    "PendingProfileMedia": {
+      "title": "PendingProfileMedia",
+      "description": "Avatar and banner moderation queue visible only to owner and chief admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "requesterDisplayName": { "type": "string" },
+        "hasAvatar": { "type": "boolean" },
+        "avatarBytes": { "type": "string", "format": "byte" },
+        "avatarMimeType": { "type": "string" },
+        "hasBanner": { "type": "boolean" },
+        "bannerKind": { "type": "string", "enum": ["none", "image", "video"] },
+        "bannerBytes": { "type": "string", "format": "byte" },
+        "bannerMimeType": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "status", "createdAt", "updatedAt"]
     },
     "UsernameClaim": {
       "title": "UsernameClaim",
       "description": "Global case-insensitive uniqueness lock mapping lowercase nickname to owning UID.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "description": "Owning user's Firebase Auth UID."
-        },
-        "nickname": {
-          "type": "string",
-          "description": "Display-cased nickname matching document ID when lowercased."
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["primary", "extra"],
-          "description": "Whether this nickname is primary or additional."
-        },
-        "approvedByUid": {
-          "type": "string",
-          "description": "UID of the chief admin who approved or claimed this nickname."
-        },
-        "isActive": {
-          "type": "boolean",
-          "description": "Always true while reserved to enforce bounded prefix lookup queries."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of reservation."
-        }
+        "uid": { "type": "string" },
+        "nickname": { "type": "string" },
+        "kind": { "type": "string", "enum": ["primary", "extra"] },
+        "approvedByUid": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "uid",
-        "nickname",
-        "kind",
-        "approvedByUid",
-        "isActive",
-        "createdAt"
-      ]
+      "required": ["uid", "nickname", "kind", "approvedByUid", "isActive", "createdAt"]
+    },
+    "ShortNicknameAccessRequest": {
+      "title": "ShortNicknameAccessRequest",
+      "description": "Stage-1 access request for 3..16 char nicknames before submitting a short nickname claim.",
+      "type": "object",
+      "properties": {
+        "requesterUid": { "type": "string" },
+        "requesterDisplayName": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterUid", "requesterDisplayName", "reason", "status", "createdAt", "updatedAt"]
     },
     "NicknameRequest": {
       "title": "NicknameRequest",
-      "description": "Moderation request for claiming a primary or additional nickname.",
+      "description": "Moderation request for claiming a primary or additional nickname (4..12 default, 3..16 with approved access, max 5 extra).",
       "type": "object",
       "properties": {
-        "requesterUid": {
-          "type": "string",
-          "description": "UID of the user requesting the nickname."
-        },
-        "requesterDisplayName": {
-          "type": "string",
-          "description": "Display name snapshot of the requester."
-        },
-        "requestedNickname": {
-          "type": "string",
-          "description": "Requested nickname (4..24 chars, ^[a-zA-Z0-9_]+$)."
-        },
-        "requestedNicknameLower": {
-          "type": "string",
-          "description": "Lowercase normalized requested nickname."
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["primary", "extra"],
-          "description": "Primary nickname vs additional nickname request."
-        },
-        "requestReason": {
-          "type": "string",
-          "description": "Reason provided by user (required for additional nicknames)."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "approved", "rejected"],
-          "description": "Moderation state."
-        },
-        "rejectionReason": {
-          "type": "string",
-          "description": "Mandatory reason supplied by chief admin when status is rejected."
-        },
-        "reviewedByUid": {
-          "type": "string",
-          "description": "UID of the chief admin who reviewed the request."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server update timestamp."
-        }
+        "requesterUid": { "type": "string" },
+        "requesterDisplayName": { "type": "string" },
+        "requestedNickname": { "type": "string" },
+        "requestedNicknameLower": { "type": "string" },
+        "kind": { "type": "string", "enum": ["primary", "extra"] },
+        "requestReason": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "requesterUid",
-        "requesterDisplayName",
-        "requestedNickname",
-        "requestedNicknameLower",
-        "kind",
-        "status",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["requesterUid", "requesterDisplayName", "requestedNickname", "requestedNicknameLower", "kind", "status", "createdAt", "updatedAt"]
+    },
+    "ChatIdentityKey": {
+      "title": "ChatIdentityKey",
+      "description": "Public X25519 identity key published for E2EE key agreement (private key remains strictly on-device).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "publicKeyB64": { "type": "string" },
+        "keyVersion": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "publicKeyB64", "updatedAt"]
+    },
+    "ChatRequest": {
+      "title": "ChatRequest",
+      "description": "1-on-1 chat invitation between users found by nickname.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "fromDisplayName": { "type": "string" },
+        "fromNickname": { "type": "string" },
+        "toDisplayName": { "type": "string" },
+        "toNickname": { "type": "string" },
+        "chatId": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromDisplayName", "toDisplayName", "chatId", "status", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Participant-only E2EE 1-on-1 chat metadata (no admin access).",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "acceptedRequestId": { "type": "string" },
+        "lastMessageAtMs": { "type": "integer" },
+        "lastMessageSenderUid": { "type": "string" },
+        "lastMessageKind": { "type": "string", "enum": ["text", "voice", "video"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "participantUids", "acceptedRequestId", "createdAt", "updatedAt"]
+    },
+    "EncryptedChatMessage": {
+      "title": "EncryptedChatMessage",
+      "description": "AES-256-GCM encrypted message envelope (text, compressed voice AAC, or compressed H.264 video) with participant-scoped reactions.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "kind": { "type": "string", "enum": ["text", "voice", "video"] },
+        "ciphertextB64": { "type": "string" },
+        "nonceB64": { "type": "string" },
+        "senderPubKeyB64": { "type": "string" },
+        "mediaDurationMs": { "type": "integer" },
+        "reactions": { "type": "object" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "senderUid", "kind", "ciphertextB64", "nonceB64", "senderPubKeyB64", "reactions", "createdAtMs", "createdAt"]
+    },
+    "CustomEmoji": {
+      "title": "CustomEmoji",
+      "description": "User-created static/GIF/video custom emoji moderated by chief admin.",
+      "type": "object",
+      "properties": {
+        "emojiId": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "creatorDisplayName": { "type": "string" },
+        "title": { "type": "string" },
+        "mediaKind": { "type": "string", "enum": ["image", "gif", "video"] },
+        "mimeType": { "type": "string" },
+        "mediaBytes": { "type": "string", "format": "byte" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emojiId", "creatorUid", "creatorDisplayName", "title", "mediaKind", "mimeType", "mediaBytes", "status", "createdAt", "updatedAt"]
+    },
+    "MessageReport": {
+      "title": "MessageReport",
+      "description": "Explicit participant report disclosing message snippet and reason to chief admin.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reportedUid": { "type": "string" },
+        "messageKind": { "type": "string" },
+        "reportedContentPreview": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "dismissed"] },
+        "adminNote": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "chatId", "messageId", "reporterUid", "reportedUid", "reason", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/UserPrefs"
-      },
+      "schema": { "$ref": "#/entities/UserPrefs" },
       "description": "Private owner-only user preferences, email record, favorites, and playback position."
     },
     "/publicProfiles/{userId}": {
-      "schema": {
-        "$ref": "#/entities/PublicProfile"
-      },
+      "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Publicly searchable user profiles without PII."
     },
     "/publicProfiles/{userId}/badges/{badgeId}": {
-      "schema": {
-        "$ref": "#/entities/ProfileBadgeGrant"
-      },
+      "schema": { "$ref": "#/entities/ProfileBadgeGrant" },
       "description": "Granted and unlocked achievement badges for a user profile."
     },
     "/profileMedia/{userId}": {
-      "schema": {
-        "$ref": "#/entities/ProfileMedia"
-      },
-      "description": "Compressed avatar and image/video banner binary Blobs for each user profile."
+      "schema": { "$ref": "#/entities/ProfileMedia" },
+      "description": "Approved compressed avatar and image/video banner binary Blobs for each user profile."
+    },
+    "/pendingProfileMedia/{userId}": {
+      "schema": { "$ref": "#/entities/PendingProfileMedia" },
+      "description": "Avatar and banner moderation queue pending chief admin review."
     },
     "/usernames/{nickLower}": {
-      "schema": {
-        "$ref": "#/entities/UsernameClaim"
-      },
+      "schema": { "$ref": "#/entities/UsernameClaim" },
       "description": "Global atomic uniqueness registry for confirmed primary and additional nicknames."
     },
+    "/shortNicknameAccessRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ShortNicknameAccessRequest" },
+      "description": "Stage-1 short nickname access requests reviewed by the chief admin."
+    },
     "/nicknameRequests/{requestId}": {
-      "schema": {
-        "$ref": "#/entities/NicknameRequest"
-      },
+      "schema": { "$ref": "#/entities/NicknameRequest" },
       "description": "Nickname moderation queue reviewed exclusively by the chief admin."
+    },
+    "/chatKeys/{userId}": {
+      "schema": { "$ref": "#/entities/ChatIdentityKey" },
+      "description": "Public X25519 keys for E2EE chat establishment."
+    },
+    "/chatRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ChatRequest" },
+      "description": "1-on-1 encrypted chat requests."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "1-on-1 E2EE chat threads (strictly participant-only)."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedChatMessage" },
+      "description": "Encrypted messages and media inside a 1-on-1 chat."
+    },
+    "/customEmojis/{emojiId}": {
+      "schema": { "$ref": "#/entities/CustomEmoji" },
+      "description": "User-submitted custom emojis moderated by chief admin."
+    },
+    "/messageReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MessageReport" },
+      "description": "Message abuse reports reviewed by chief admin."
     }
   }
 }

@@ -26,6 +26,7 @@ class _ProfileTabState extends State<ProfileTab> {
   bool _searchingUsers = false;
   bool _hasSearched = false;
   String? _actionFeedback;
+  int _adminSectionIndex = 0; // 0: short nick access, 1: nicks, 2: media, 3: emojis, 4: reports
 
   @override
   void initState() {
@@ -153,8 +154,72 @@ class _ProfileTabState extends State<ProfileTab> {
     }
   }
 
+  Future<void> _showShortNickAccessDialog() async {
+    final reasonCtrl = TextEditingController();
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.viewInsetsOf(ctx).bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Доступ к 3+ символьным никнеймам',
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Сначала главный администратор одобряет сам доступ к коротким никнеймам (3–16 символов). После одобрения вы сможете подать заявку на нужный никнейм.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: reasonCtrl,
+                  maxLength: 300,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Зачем вам доступ к 3+ символам?',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Запросить доступ'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (ok != true) return;
+    final err = await widget.bridge.submitShortNicknameAccessRequest(
+      reasonCtrl.text,
+    );
+    if (mounted) {
+      setState(() {
+        _actionFeedback =
+            err ?? 'Запрос на доступ к 3+ символам отправлен администратору.';
+      });
+    }
+  }
+
   Future<void> _showNicknameDialog({required String kind}) async {
     final isAdmin = widget.state.isChiefAdmin;
+    final shortAllowed =
+        isAdmin || (widget.state.myProfile?.shortNicknameAllowed ?? false);
     final nickCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
     final isExtra = kind == 'extra';
@@ -187,7 +252,9 @@ class _ProfileTabState extends State<ProfileTab> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'От 4 до 24 символов: латиница (A–Z), цифры и _.',
+                  shortAllowed
+                      ? 'Доступ открыт: от 3 до 16 символов (A–Z, цифры, _).'
+                      : 'От 4 до 12 символов (A–Z, цифры, _). Для 3-символьных сначала запросите доступ.',
                   style: Theme.of(ctx).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -214,7 +281,9 @@ class _ProfileTabState extends State<ProfileTab> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: () => Navigator.of(ctx).pop(true),
-                    child: Text(isAdmin ? 'Закрепить сразу' : 'Отправить на модерацию'),
+                    child: Text(
+                      isAdmin ? 'Закрепить сразу' : 'Отправить на модерацию',
+                    ),
                   ),
                 ),
               ],
@@ -245,12 +314,12 @@ class _ProfileTabState extends State<ProfileTab> {
     }
   }
 
-  Future<void> _showRejectDialog(NicknameRequestItem req) async {
+  Future<String?> _askRejectionReason(String title) async {
     final reasonCtrl = TextEditingController();
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Отклонить @${req.requestedNickname}'),
+        title: Text(title),
         content: TextField(
           controller: reasonCtrl,
           maxLength: 300,
@@ -271,11 +340,16 @@ class _ProfileTabState extends State<ProfileTab> {
         ],
       ),
     );
-    if (confirm != true) return;
-    final err = await widget.bridge.rejectNicknameRequest(
-      req.id,
-      reasonCtrl.text,
+    if (confirm != true) return null;
+    return reasonCtrl.text;
+  }
+
+  Future<void> _showRejectDialog(NicknameRequestItem req) async {
+    final reason = await _askRejectionReason(
+      'Отклонить @${req.requestedNickname}',
     );
+    if (reason == null) return;
+    final err = await widget.bridge.rejectNicknameRequest(req.id, reason);
     if (mounted) {
       setState(() => _actionFeedback = err ?? 'Заявка отклонена.');
     }
@@ -287,12 +361,17 @@ class _ProfileTabState extends State<ProfileTab> {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final selectedPalette = AziAccentPalette.fromId(state.accentPalette);
+    final profile = state.myProfile;
+    final shortAllowed =
+        state.isChiefAdmin || (profile?.shortNicknameAllowed ?? false);
+    final extraCount = profile?.extraNicknames.length ?? 0;
+    final extraLimitReached = !state.isChiefAdmin && extraCount >= 5;
 
     return ListView(
+      key: const PageStorageKey<String>('profile_tab_list'),
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
-        // Top Header
         Row(
           children: [
             AziLogoMark(size: 28, primaryColor: scheme.onSurface),
@@ -317,7 +396,7 @@ class _ProfileTabState extends State<ProfileTab> {
             message: state.profileError ?? 'Не удалось загрузить профиль.',
             onRetry: widget.bridge.retryProfileSync,
           )
-        else if (state.myProfile == null)
+        else if (profile == null)
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
@@ -338,23 +417,37 @@ class _ProfileTabState extends State<ProfileTab> {
         else
           ProfileHeaderCard(
             bridge: widget.bridge,
-            profile: state.myProfile!,
+            profile: profile,
             isOwnProfile: true,
             isProcessingMedia: state.isProcessingMedia,
             onPickAvatar: () async {
-              final err = await widget.bridge.pickProfileMedia(target: 'avatar');
-              if (mounted && err != null) {
-                setState(() => _actionFeedback = err);
+              final (status, msg) = await widget.bridge
+                  .pickProfileMediaWithStatus(target: 'avatar');
+              if (!mounted) return;
+              if (status == 'pending_review') {
+                setState(() => _actionFeedback =
+                    'Аватар отправлен на проверку администратору.');
+              } else if (status == 'success') {
+                setState(() => _actionFeedback = 'Аватар обновлён.');
+              } else if (msg != null) {
+                setState(() => _actionFeedback = msg);
               }
             },
             onPickBanner: () async {
-              final err = await widget.bridge.pickProfileMedia(target: 'banner');
-              if (mounted && err != null) {
-                setState(() => _actionFeedback = err);
+              final (status, msg) = await widget.bridge
+                  .pickProfileMediaWithStatus(target: 'banner');
+              if (!mounted) return;
+              if (status == 'pending_review') {
+                setState(() => _actionFeedback =
+                    'Баннер отправлен на проверку администратору.');
+              } else if (status == 'success') {
+                setState(() => _actionFeedback = 'Баннер обновлён.');
+              } else if (msg != null) {
+                setState(() => _actionFeedback = msg);
               }
             },
             onClearBanner: widget.bridge.clearProfileBanner,
-            onEditProfileInfo: () => _showEditProfileDialog(state.myProfile!),
+            onEditProfileInfo: () => _showEditProfileDialog(profile),
             onInspectBadge: _inspectBadge,
           ),
 
@@ -384,11 +477,14 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         ],
 
-        // Nickname Management & Moderation Status (Google Account)
-        if (state.isGoogleUser && state.myProfile != null) ...[
+        // Nickname Management & Two-Stage 3+ Access (Google Account)
+        if (state.isGoogleUser && profile != null) ...[
           const SizedBox(height: 18),
           _SectionContainer(
             title: 'Никнеймы и заявки',
+            subtitle: shortAllowed
+                ? 'Длина: 3–16 символов · Доп. ники: $extraCount${state.isChiefAdmin ? '' : '/5'}'
+                : 'Длина: 4–12 символов · Доп. ники: $extraCount/5',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -400,20 +496,45 @@ class _ProfileTabState extends State<ProfileTab> {
                       onPressed: () => _showNicknameDialog(kind: 'primary'),
                       icon: const Icon(Icons.alternate_email_rounded, size: 18),
                       label: Text(
-                        state.myProfile!.primaryNickname == null
-                            ? 'Выбрать основной никнейм'
+                        profile.primaryNickname == null
+                            ? 'Выбрать основной'
                             : 'Сменить основной',
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => _showNicknameDialog(kind: 'extra'),
+                      onPressed: extraLimitReached
+                          ? null
+                          : () => _showNicknameDialog(kind: 'extra'),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Доп. никнейм'),
+                      label: Text(
+                        extraLimitReached
+                            ? 'Лимит доп. ников (5/5)'
+                            : 'Доп. никнейм',
+                      ),
                     ),
+                    if (!shortAllowed)
+                      OutlinedButton.icon(
+                        onPressed: _showShortNickAccessDialog,
+                        icon: const Icon(Icons.short_text_rounded, size: 18),
+                        label: const Text('Доступ к 3+ символам'),
+                      ),
                   ],
                 ),
+                if (state.myShortNickAccessRequests.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  ...state.myShortNickAccessRequests.map(
+                    (req) => _ShortNickAccessCard(
+                      request: req,
+                      onCancel: req.status == 'pending'
+                          ? () => widget.bridge.cancelShortNickAccessRequest(
+                                req.id,
+                              )
+                          : null,
+                    ),
+                  ),
+                ],
                 if (state.myNicknameRequests.isNotEmpty) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   ...state.myNicknameRequests.map(
                     (req) => _NicknameRequestCard(
                       request: req,
@@ -433,87 +554,55 @@ class _ProfileTabState extends State<ProfileTab> {
           const SizedBox(height: 18),
           _SectionContainer(
             title: 'Панель главного администратора',
-            subtitle: 'Одобрение и отклонение никнеймов (${state.adminPendingRequests.length})',
-            child: state.adminPendingRequests.isEmpty
-                ? Text(
-                    'Нет ожидающих заявок на никнеймы.',
-                    style: textTheme.bodyMedium,
-                  )
-                : Column(
-                    children: state.adminPendingRequests
-                        .map(
-                          (req) => Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        '@${req.requestedNickname}',
-                                        style: textTheme.titleMedium?.copyWith(
-                                          color: scheme.primary,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      req.kind == 'extra'
-                                          ? 'Дополнительный'
-                                          : 'Основной',
-                                      style: textTheme.labelMedium,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'От: ${req.requesterDisplayName}',
-                                  style: textTheme.bodySmall,
-                                ),
-                                if (req.requestReason.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Причина: ${req.requestReason}',
-                                    style: textTheme.bodyMedium?.copyWith(
-                                      color: scheme.onSurface,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: FilledButton(
-                                        onPressed: () async {
-                                          final err = await widget.bridge
-                                              .approveNicknameRequest(req.id);
-                                          if (mounted && err != null) {
-                                            setState(() => _actionFeedback = err);
-                                          }
-                                        },
-                                        child: const Text('Одобрить'),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: OutlinedButton(
-                                        onPressed: () => _showRejectDialog(req),
-                                        child: const Text('Отклонить'),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                        .toList(growable: false),
+            subtitle: 'Очередь модерации (${state.totalAdminPendingCount})',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _AdminQueueTabChip(
+                        label: 'Доступ 3+',
+                        count: state.adminPendingShortNickRequests.length,
+                        selected: _adminSectionIndex == 0,
+                        onTap: () => setState(() => _adminSectionIndex = 0),
+                      ),
+                      const SizedBox(width: 8),
+                      _AdminQueueTabChip(
+                        label: 'Никнеймы',
+                        count: state.adminPendingRequests.length,
+                        selected: _adminSectionIndex == 1,
+                        onTap: () => setState(() => _adminSectionIndex = 1),
+                      ),
+                      const SizedBox(width: 8),
+                      _AdminQueueTabChip(
+                        label: 'Медиа',
+                        count: state.adminPendingMedia.length,
+                        selected: _adminSectionIndex == 2,
+                        onTap: () => setState(() => _adminSectionIndex = 2),
+                      ),
+                      const SizedBox(width: 8),
+                      _AdminQueueTabChip(
+                        label: 'Эмодзи',
+                        count: state.adminPendingCustomEmojis.length,
+                        selected: _adminSectionIndex == 3,
+                        onTap: () => setState(() => _adminSectionIndex = 3),
+                      ),
+                      const SizedBox(width: 8),
+                      _AdminQueueTabChip(
+                        label: 'Жалобы',
+                        count: state.adminMessageReports.length,
+                        selected: _adminSectionIndex == 4,
+                        onTap: () => setState(() => _adminSectionIndex = 4),
+                      ),
+                    ],
                   ),
+                ),
+                const SizedBox(height: 12),
+                _buildAdminQueueBody(state, scheme, textTheme),
+              ],
+            ),
           ),
         ],
 
@@ -601,14 +690,12 @@ class _ProfileTabState extends State<ProfileTab> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (user.isAdmin) ...[
-                            const SizedBox(width: 6),
-                            Icon(
-                              Icons.verified_user_rounded,
-                              size: 16,
-                              color: scheme.primary,
-                            ),
-                          ],
+                          AziProfileInlineIcons(
+                            verified: user.verified,
+                            isAdmin: user.isAdmin,
+                            badgeDetails: user.badgeDetails,
+                            iconSize: 16,
+                          ),
                         ],
                       ),
                       subtitle: Text(
@@ -621,7 +708,7 @@ class _ProfileTabState extends State<ProfileTab> {
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () {
                         Navigator.of(context).push(
-                          MaterialPageRoute<void>(
+                          AziSlidePageRoute<void>(
                             builder: (_) => UserProfileDetailScreen(
                               bridge: widget.bridge,
                               targetUid: user.uid,
@@ -708,6 +795,469 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildAdminQueueBody(
+    AziPlayerState state,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    switch (_adminSectionIndex) {
+      case 0:
+        final list = state.adminPendingShortNickRequests;
+        if (list.isEmpty) {
+          return Text('Нет запросов на доступ к 3+ символам.', style: textTheme.bodyMedium);
+        }
+        return Column(
+          children: list
+              .map(
+                (req) => _AdminCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${req.requesterDisplayName} просит доступ к 3+ символам',
+                        style: textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text('Причина: ${req.reason}', style: textTheme.bodyMedium),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () async {
+                                final err = await widget.bridge
+                                    .approveShortNickAccessRequest(req.id);
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Одобрить доступ'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () async {
+                                final reason = await _askRejectionReason(
+                                  'Отклонить доступ 3+ для ${req.requesterDisplayName}',
+                                );
+                                if (reason == null) return;
+                                final err = await widget.bridge
+                                    .rejectShortNickAccessRequest(
+                                  req.id,
+                                  reason,
+                                );
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Отклонить'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        );
+      case 1:
+        final list = state.adminPendingRequests;
+        if (list.isEmpty) {
+          return Text('Нет ожидающих заявок на никнеймы.', style: textTheme.bodyMedium);
+        }
+        return Column(
+          children: list
+              .map(
+                (req) => _AdminCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '@${req.requestedNickname}',
+                              style: textTheme.titleMedium?.copyWith(
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            req.kind == 'extra' ? 'Дополнительный' : 'Основной',
+                            style: textTheme.labelMedium,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text('От: ${req.requesterDisplayName}', style: textTheme.bodySmall),
+                      if (req.requestReason.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('Причина: ${req.requestReason}', style: textTheme.bodyMedium),
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () async {
+                                final err = await widget.bridge
+                                    .approveNicknameRequest(req.id);
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Одобрить'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => _showRejectDialog(req),
+                              child: const Text('Отклонить'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        );
+      case 2:
+        final list = state.adminPendingMedia;
+        if (list.isEmpty) {
+          return Text('Нет аватаров и баннеров на проверке.', style: textTheme.bodyMedium);
+        }
+        return Column(
+          children: list
+              .map(
+                (item) => _AdminCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.requesterDisplayName, style: textTheme.titleSmall),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          if (item.hasAvatar && item.avatarBytes != null)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Image.memory(
+                                item.avatarBytes!,
+                                width: 64,
+                                height: 64,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          if (item.hasAvatar && item.hasBanner)
+                            const SizedBox(width: 10),
+                          if (item.hasBanner)
+                            Expanded(
+                              child: item.bannerKind == 'image' &&
+                                      item.bannerBytes != null
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Image.memory(
+                                        item.bannerBytes!,
+                                        height: 64,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    )
+                                  : Container(
+                                      height: 64,
+                                      decoration: BoxDecoration(
+                                        color: scheme.surfaceContainer,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: const Text('Видео-баннер'),
+                                    ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () async {
+                                final err = await widget.bridge
+                                    .approvePendingProfileMedia(item.uid);
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Одобрить'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () async {
+                                final reason = await _askRejectionReason(
+                                  'Отклонить медиа для ${item.requesterDisplayName}',
+                                );
+                                if (reason == null) return;
+                                final err = await widget.bridge
+                                    .rejectPendingProfileMedia(
+                                  item.uid,
+                                  reason,
+                                );
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Отклонить'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        );
+      case 3:
+        final list = state.adminPendingCustomEmojis;
+        if (list.isEmpty) {
+          return Text('Нет кастомных эмодзи на проверке.', style: textTheme.bodyMedium);
+        }
+        return Column(
+          children: list
+              .map(
+                (em) => _AdminCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          AziReactionGlyph(
+                            value: em.reactionToken,
+                            customEmojis: [em],
+                            size: 40,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(em.title, style: textTheme.titleSmall),
+                                Text(
+                                  'От: ${em.creatorDisplayName} · ${em.mediaKind}',
+                                  style: textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () async {
+                                final err = await widget.bridge
+                                    .approveCustomEmoji(em.emojiId);
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Одобрить'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () async {
+                                final reason = await _askRejectionReason(
+                                  'Отклонить эмодзи «${em.title}»',
+                                );
+                                if (reason == null) return;
+                                final err = await widget.bridge
+                                    .rejectCustomEmoji(em.emojiId, reason);
+                                if (mounted && err != null) {
+                                  setState(() => _actionFeedback = err);
+                                }
+                              },
+                              child: const Text('Отклонить'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        );
+      default:
+        final list = state.adminMessageReports;
+        if (list.isEmpty) {
+          return Text('Нет жалоб на сообщения.', style: textTheme.bodyMedium);
+        }
+        return Column(
+          children: list
+              .map(
+                (rep) => _AdminCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Жалоба (${rep.messageKind})',
+                        style: textTheme.titleSmall?.copyWith(color: scheme.error),
+                      ),
+                      const SizedBox(height: 4),
+                      Text('Причина: ${rep.reason}', style: textTheme.bodyMedium),
+                      if (rep.reportedContentPreview.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Фрагмент: ${rep.reportedContentPreview}',
+                          style: textTheme.bodySmall,
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () => widget.bridge.resolveMessageReport(
+                                reportId: rep.reportId,
+                                status: 'reviewed',
+                              ),
+                              child: const Text('Меры приняты'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => widget.bridge.resolveMessageReport(
+                                reportId: rep.reportId,
+                                status: 'dismissed',
+                              ),
+                              child: const Text('Отклонить'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        );
+    }
+  }
+}
+
+class _AdminQueueTabChip extends StatelessWidget {
+  const _AdminQueueTabChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(count > 0 ? '$label ($count)' : label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+    );
+  }
+}
+
+class _AdminCard extends StatelessWidget {
+  const _AdminCard({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _ShortNickAccessCard extends StatelessWidget {
+  const _ShortNickAccessCard({
+    required this.request,
+    this.onCancel,
+  });
+
+  final ShortNickAccessRequestItem request;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final statusLabel = switch (request.status) {
+      'approved' => 'Доступ к 3+ одобрен',
+      'rejected' => 'Доступ к 3+ отклонён',
+      _ => 'Доступ 3+: на проверке',
+    };
+    final statusColor = switch (request.status) {
+      'approved' => const Color(0xFF72CFA6),
+      'rejected' => scheme.error,
+      _ => scheme.primary,
+    };
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  statusLabel,
+                  style: textTheme.labelLarge?.copyWith(color: statusColor),
+                ),
+              ),
+              if (onCancel != null)
+                IconButton(
+                  onPressed: onCancel,
+                  tooltip: 'Отменить запрос',
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                ),
+            ],
+          ),
+          if (request.status == 'rejected' &&
+              request.rejectionReason.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Причина отказа: ${request.rejectionReason}',
+              style: textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
