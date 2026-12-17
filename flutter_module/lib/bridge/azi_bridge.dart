@@ -394,6 +394,7 @@ class AziBridgeController extends ChangeNotifier {
   AziPlayerState _state = const AziPlayerState();
   bool _isSigningIn = false;
   String? _authError;
+  String? _authHint;
 
   final LinkedHashMap<String, Uint8List?> _artCache =
       LinkedHashMap<String, Uint8List?>();
@@ -406,6 +407,7 @@ class AziBridgeController extends ChangeNotifier {
   AziPlayerState get state => _state;
   bool get isSigningIn => _isSigningIn;
   String? get authError => _authError;
+  String? get authHint => _authHint;
 
   Future<void> _bootstrap() async {
     try {
@@ -427,6 +429,10 @@ class AziBridgeController extends ChangeNotifier {
   void _onEvent(dynamic raw) {
     if (raw is Map<Object?, Object?>) {
       _state = AziPlayerState.fromMap(raw);
+      if (_state.isAuthenticated) {
+        _authError = null;
+        _authHint = null;
+      }
       notifyListeners();
     }
   }
@@ -435,6 +441,7 @@ class AziBridgeController extends ChangeNotifier {
     if (_isSigningIn) return;
     _isSigningIn = true;
     _authError = null;
+    _authHint = null;
     notifyListeners();
     try {
       final res = await _commands.invokeMapMethod<Object?, Object?>(
@@ -443,6 +450,9 @@ class AziBridgeController extends ChangeNotifier {
       final status = res?['status'] as String?;
       if (status == 'error') {
         _authError = (res?['message'] as String?) ?? 'Не удалось выполнить вход';
+      } else if (status == 'cancelled') {
+        _authHint =
+            'Вход отменён. Если окно Google не появилось, добавьте SHA-1 release-ключа в Firebase Console и обновите app/google-services.json.';
       }
     } on PlatformException catch (e) {
       _authError = e.message ?? 'Не удалось выполнить вход';
@@ -454,11 +464,13 @@ class AziBridgeController extends ChangeNotifier {
 
   Future<void> continueAsGuest() async {
     _authError = null;
+    _authHint = null;
     await _invokeVoid('continueAsGuest');
   }
 
   Future<void> signOut() async {
     _authError = null;
+    _authHint = null;
     await _invokeVoid('signOut');
   }
 

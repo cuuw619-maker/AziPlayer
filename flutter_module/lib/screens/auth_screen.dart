@@ -16,6 +16,7 @@ class AuthScreen extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final isSigningIn = bridge.isSigningIn;
     final error = bridge.authError;
+    final hint = bridge.authHint;
     final dark = bridge.state.darkTheme;
     final googleAvailable = bridge.state.googleSignInAvailable;
 
@@ -105,9 +106,8 @@ class AuthScreen extends StatelessWidget {
                       AnimatedSize(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
-                        child: error == null
-                            ? const SizedBox.shrink()
-                            : Padding(
+                        child: error != null
+                            ? Padding(
                                 padding: const EdgeInsets.only(top: 16),
                                 child: Text(
                                   error,
@@ -116,7 +116,19 @@ class AuthScreen extends StatelessWidget {
                                   ),
                                   textAlign: TextAlign.center,
                                 ),
-                              ),
+                              )
+                            : hint != null
+                                ? Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: Text(
+                                      hint,
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
                       ),
                     ],
                   ),

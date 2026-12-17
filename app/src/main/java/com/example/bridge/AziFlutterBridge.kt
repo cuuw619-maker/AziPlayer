@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AziFlutterBridge(
     private val activity: Activity,
@@ -107,6 +108,7 @@ class AziFlutterBridge(
     private var myReqJob: Job? = null
     private var adminReqJob: Job? = null
     private var authJob: Job? = null
+    private var autoSignInJob: Job? = null
     private var playbackJob: Job? = null
     private var listenDoneJob: Job? = null
 
@@ -542,7 +544,8 @@ class AziFlutterBridge(
                 result.success(buildStateMap())
             }
             "attemptAutoSignIn" -> {
-                attemptAutoSignIn(
+                autoSignInJob?.cancel()
+                autoSignInJob = attemptAutoSignIn(
                     context = activity,
                     credentialManager = credentialManager,
                     onAuthSuccess = {
@@ -555,6 +558,9 @@ class AziFlutterBridge(
                 result.success(true)
             }
             "signInWithGoogle" -> {
+                autoSignInJob?.cancel()
+                autoSignInJob = null
+                val replied = AtomicBoolean(false)
                 onGoogleSignInClicked(
                     context = activity,
                     credentialManager = credentialManager,
@@ -566,14 +572,20 @@ class AziFlutterBridge(
                             attachAuthenticatedSession(user)
                         }
                         emitState()
-                        result.success(mapOf("status" to "success"))
+                        if (replied.compareAndSet(false, true)) {
+                            result.success(mapOf("status" to "success"))
+                        }
                     },
                     onAuthError = { msg ->
-                        result.success(mapOf("status" to "error", "message" to msg))
+                        if (replied.compareAndSet(false, true)) {
+                            result.success(mapOf("status" to "error", "message" to msg))
+                        }
                     },
                     scope = scope,
                     onAuthCancelled = {
-                        result.success(mapOf("status" to "cancelled"))
+                        if (replied.compareAndSet(false, true)) {
+                            result.success(mapOf("status" to "cancelled"))
+                        }
                     }
                 )
             }
@@ -1178,6 +1190,7 @@ class AziFlutterBridge(
     fun release() {
         runCatching { appContext.contentResolver.unregisterContentObserver(volumeObserver) }
         videoBannerManager.releaseAll()
+        autoSignInJob?.cancel()
         authJob?.cancel()
         prefsJob?.cancel()
         profileJob?.cancel()
