@@ -178,7 +178,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final track = state.currentTrack;
     if (track == null || !mounted) return;
 
-    final dur = math.max(pb.durationMs > 0 ? pb.durationMs : track.durationMs, 1);
+    final int dur = math.max<int>(
+      pb.durationMs > 0 ? pb.durationMs : track.durationMs,
+      1,
+    );
     if (pb.isPlaying && !_isDraggingSeek) {
       final deltaMs = DateTime.now().difference(_lastPosTimestamp).inMilliseconds;
       final next = (_lastBridgePosMs + deltaMs).clamp(0, dur).toDouble();
@@ -264,7 +267,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (track == null) return const SizedBox.shrink();
 
     final pb = state.playback;
-    final durMs = math.max(pb.durationMs > 0 ? pb.durationMs : track.durationMs, 1);
+    final int durMs = math.max<int>(
+      pb.durationMs > 0 ? pb.durationMs : track.durationMs,
+      1,
+    );
     final posMs = _isDraggingSeek
         ? (_dragSeekFraction * durMs).round()
         : _displayPosMs.round().clamp(0, durMs);
@@ -732,7 +738,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                         padding: const EdgeInsets.symmetric(vertical: 84),
                         itemCount: _lyrics!.lines.length,
                         itemBuilder: (context, idx) {
-                          final line = _lyrics!.lines[idx];
+                          final LyricLine line = _lyrics!.lines[idx];
                           final isPlain = _lyrics!.mode == 'plain';
                           final isActive = !isPlain && idx == _activeLineIndex;
                           final isPast = !isPlain &&
@@ -804,7 +810,7 @@ class _FixedGeometryKaraokeLine extends StatelessWidget {
     required this.colors,
   });
 
-  final SyncLrcLine line;
+  final LyricLine line;
   final int posMs;
   final bool isActive;
   final bool isPast;
@@ -834,16 +840,16 @@ class _FixedGeometryKaraokeLine extends StatelessWidget {
     return Wrap(
       spacing: 7,
       runSpacing: 4,
-      children: line.words.map((word) {
-        final dur = math.max(word.endMs - word.startMs, 1);
-        final progress = isPast
+      children: line.words.map<Widget>((LyricWord word) {
+        final int dur = math.max<int>(word.endMs - word.startMs, 1);
+        final double progress = isPast
             ? 1.0
             : isActive
                 ? ((posMs - word.startMs) / dur).clamp(0.0, 1.0)
                 : 0.0;
-        final isCurrentWord =
+        final bool isCurrentWord =
             isActive && posMs >= word.startMs && posMs <= word.endMs;
-        final liftY = isCurrentWord ? -2.0 : 0.0;
+        final double liftY = isCurrentWord ? -2.0 : 0.0;
 
         return Transform.translate(
           offset: Offset(0, liftY),
