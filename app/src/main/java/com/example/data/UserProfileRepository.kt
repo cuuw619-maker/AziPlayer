@@ -46,130 +46,124 @@ class UserProfileRepository(
         val uid = user.uid
         val docRef = db.collection("publicProfiles").document(uid)
         var lastStep = "profile_init"
-        return try {
-            // Attempt profile initialization with at most one forced ID-token refresh on PERMISSION_DENIED
-            var attempt = 0
-            while (true) {
-                attempt += 1
-                try {
-                    val isAdmin = ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)
-                    lastStep = "profile_get"
-                    val snapshot = docRef.get().await()
-                    val adminBadgeRef = docRef.collection("badges").document(BadgeCatalog.BADGE_ADMIN)
+        // Attempt profile initialization with at most one forced ID-token refresh on PERMISSION_DENIED
+        var attempt = 0
+        while (true) {
+            attempt += 1
+            try {
+                val isAdmin = ChiefAdminConfig.isChiefAdminEmail(user.email, user.isEmailVerified)
+                lastStep = "profile_get"
+                val snapshot = docRef.get().await()
+                val adminBadgeRef = docRef.collection("badges").document(BadgeCatalog.BADGE_ADMIN)
 
-                    if (!snapshot.exists()) {
-                        lastStep = "profile_create"
-                        val initialName = user.displayName
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
-                            ?: user.email?.substringBefore('@')?.takeIf { it.isNotEmpty() }
-                            ?: "Слушатель"
-                        val batch = db.batch()
+                if (!snapshot.exists()) {
+                    lastStep = "profile_create"
+                    val initialName = user.displayName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: user.email?.substringBefore('@')?.takeIf { it.isNotEmpty() }
+                        ?: "Слушатель"
+                    val batch = db.batch()
+                    batch.set(
+                        docRef,
+                        PublicProfile.buildInitialCreateMap(
+                            uid = uid,
+                            displayName = initialName,
+                            isChiefAdmin = isAdmin
+                        )
+                    )
+                    if (isAdmin) {
+                        val adminBadge = BadgeCatalog.presetOrDefault(BadgeCatalog.BADGE_ADMIN)
                         batch.set(
-                            docRef,
-                            PublicProfile.buildInitialCreateMap(
-                                uid = uid,
-                                displayName = initialName,
-                                isChiefAdmin = isAdmin
+                            adminBadgeRef,
+                            mapOf(
+                                "badgeId" to adminBadge.badgeId,
+                                "title" to adminBadge.title,
+                                "description" to adminBadge.description,
+                                "iconKey" to adminBadge.iconKey,
+                                "grantedByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
-                        if (isAdmin) {
-                            val adminBadge = BadgeCatalog.presetOrDefault(BadgeCatalog.BADGE_ADMIN)
-                            batch.set(
-                                adminBadgeRef,
-                                mapOf(
-                                    "badgeId" to adminBadge.badgeId,
-                                    "title" to adminBadge.title,
-                                    "description" to adminBadge.description,
-                                    "iconKey" to adminBadge.iconKey,
-                                    "grantedByUid" to uid,
-                                    "createdAt" to FieldValue.serverTimestamp()
-                                )
-                            )
-                        }
-                        batch.commit().await()
-                    } else if (isAdmin) {
-                        val existing = snapshot.toObject(
-                            PublicProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                        val needsProfileFlags = existing != null && (
-                            !existing.isAdmin ||
-                                !existing.verified ||
-                                !existing.shortNicknameAllowed ||
-                                BadgeCatalog.BADGE_ADMIN !in existing.badges
-                            )
-                        if (needsProfileFlags && existing != null) {
-                            lastStep = "profile_admin_update"
-                            val updatedBadges = (existing.badges + BadgeCatalog.BADGE_ADMIN).distinct().take(25)
-                            docRef.update(
-                                mapOf(
-                                    "isAdmin" to true,
-                                    "verified" to true,
-                                    "shortNicknameAllowed" to true,
-                                    "badges" to updatedBadges,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
-                        }
-                        // Never overwrite an existing badges/admin doc with a fresh serverTimestamp createdAt
-                        // (firestore.rules enforces incoming().createdAt == existing().createdAt on update).
-                        lastStep = "badge_admin_get"
-                        val badgeSnap = adminBadgeRef.get().await()
-                        if (!badgeSnap.exists()) {
-                            lastStep = "badge_admin_create"
-                            val adminBadge = BadgeCatalog.presetOrDefault(BadgeCatalog.BADGE_ADMIN)
-                            adminBadgeRef.set(
-                                mapOf(
-                                    "badgeId" to adminBadge.badgeId,
-                                    "title" to adminBadge.title,
-                                    "description" to adminBadge.description,
-                                    "iconKey" to adminBadge.iconKey,
-                                    "grantedByUid" to uid,
-                                    "createdAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
-                        }
                     }
-
-                    lastStep = "profile_reload"
-                    val finalSnap = docRef.get().await()
-                    val profile = finalSnap.toObject(
+                    batch.commit().await()
+                } else if (isAdmin) {
+                    val existing = snapshot.toObject(
                         PublicProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ) ?: PublicProfile(
-                        id = uid,
-                        uid = uid,
-                        displayName = user.displayName ?: "Слушатель",
-                        isAdmin = isAdmin,
-                        verified = isAdmin,
-                        shortNicknameAllowed = isAdmin
                     )
-                    return Result.success(profile)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val fsErr = generateSequence(e) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (attempt == 1 && fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        runCatching { user.getIdToken(true).await() }
-                        continue
+                    val needsProfileFlags = existing != null && (
+                        !existing.isAdmin ||
+                            !existing.verified ||
+                            !existing.shortNicknameAllowed ||
+                            BadgeCatalog.BADGE_ADMIN !in existing.badges
+                        )
+                    if (needsProfileFlags && existing != null) {
+                        lastStep = "profile_admin_update"
+                        val updatedBadges = (existing.badges + BadgeCatalog.BADGE_ADMIN).distinct().take(25)
+                        docRef.update(
+                            mapOf(
+                                "isAdmin" to true,
+                                "verified" to true,
+                                "shortNicknameAllowed" to true,
+                                "badges" to updatedBadges,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
                     }
-                    throw e
+                    // Never overwrite an existing badges/admin doc with a fresh serverTimestamp createdAt
+                    // (firestore.rules enforces incoming().createdAt == existing().createdAt on update).
+                    lastStep = "badge_admin_get"
+                    val badgeSnap = adminBadgeRef.get().await()
+                    if (!badgeSnap.exists()) {
+                        lastStep = "badge_admin_create"
+                        val adminBadge = BadgeCatalog.presetOrDefault(BadgeCatalog.BADGE_ADMIN)
+                        adminBadgeRef.set(
+                            mapOf(
+                                "badgeId" to adminBadge.badgeId,
+                                "title" to adminBadge.title,
+                                "description" to adminBadge.description,
+                                "iconKey" to adminBadge.iconKey,
+                                "grantedByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                 }
+
+                lastStep = "profile_reload"
+                val finalSnap = docRef.get().await()
+                val profile = finalSnap.toObject(
+                    PublicProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: PublicProfile(
+                    id = uid,
+                    uid = uid,
+                    displayName = user.displayName ?: "Слушатель",
+                    isAdmin = isAdmin,
+                    verified = isAdmin,
+                    shortNicknameAllowed = isAdmin
+                )
+                return Result.success(profile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fsErr = generateSequence<Throwable>(e) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (attempt == 1 && fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    runCatching { user.getIdToken(true).await() }
+                    continue
+                }
+                val op = when {
+                    lastStep.endsWith("get") || lastStep.endsWith("reload") -> OperationType.GET
+                    lastStep.endsWith("update") -> OperationType.UPDATE
+                    else -> OperationType.CREATE
+                }
+                handleFirestoreError(e, op, "${docRef.path} [$lastStep]")
+                val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                return Result.failure<PublicProfile>(Exception("[$lastStep] $detail", e))
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val op = when {
-                lastStep.endsWith("get") || lastStep.endsWith("reload") -> OperationType.GET
-                lastStep.endsWith("update") -> OperationType.UPDATE
-                else -> OperationType.CREATE
-            }
-            handleFirestoreError(e, op, "${docRef.path} [$lastStep]")
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-            Result.failure(Exception("[$lastStep] $detail", e))
         }
     }
 
