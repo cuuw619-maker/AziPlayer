@@ -1185,7 +1185,9 @@ class _AziCrashShieldOverlayState extends State<AziCrashShieldOverlay> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: <Widget>[
                         AziButton(
                           label: _showTrace ? 'Скрыть детали' : 'Стек ошибки',
@@ -1193,7 +1195,6 @@ class _AziCrashShieldOverlayState extends State<AziCrashShieldOverlay> {
                           compact: true,
                           onPressed: () => setState(() => _showTrace = !_showTrace),
                         ),
-                        const SizedBox(width: 8),
                         AziButton(
                           label: _copied ? 'Скопировано' : 'Копировать лог',
                           icon: _copied ? AziIconKind.check : AziIconKind.copy,
