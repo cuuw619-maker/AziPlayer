@@ -178,7 +178,7 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val auth = getFirebaseAuthOrNull(context) ?: run {
-        onAuthError("Вход через Google недоступен: отсутствует конфигурация Firebase (app/google-services.json).")
+        onAuthError("Вход через Google недоступен: отсутствует конфигурация Firebase (app/json/json.json).")
         return
     }
     if (auth.currentUser != null) {
@@ -191,7 +191,7 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
-        onAuthError("Вход через Google недоступен: отсутствует default_web_client_id в google-services.json.")
+        onAuthError("Вход через Google недоступен: отсутствует default_web_client_id в app/json/json.json.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

@@ -18,7 +18,7 @@ base64 -w 0 my-upload-key.jks
 
 ## 2. Secrets в GitHub (`Settings → Secrets and variables → Actions`)
 
-Для приватного репозитория секрет `GOOGLE_SERVICES_JSON_BASE64` **не нужен** — файл `app/google-services.json` хранится прямо в репозитории. Достаточно только трёх секретов подписи:
+Секрет `GOOGLE_SERVICES_JSON_BASE64` **не нужен и не используется** — конфигурация Firebase хранится непосредственно в репозитории по пути `app/json/json.json`. Достаточно трёх секретов подписи:
 
 - `APP_KEY` — строка Base64 файла `my-upload-key.jks`
 - `STORE_PASSWORD` — пароль хранилища ключей
@@ -35,10 +35,10 @@ keytool -list -v -keystore my-upload-key.jks -alias upload
 ```
 
 2. Добавьте эти отпечатки в **Firebase Console → Project Settings → Your apps → `com.azi.player`**.
-3. При необходимости скачайте обновлённый `google-services.json` и замените им `app/google-services.json` в репозитории.
+3. Скачайте обновлённый `google-services.json` и вставьте его содержимое в `app/json/json.json` в репозитории.
 
 Workflow `.github/workflows/release.yml` автоматически:
 1. Прогонит `cargo test` и соберёт Rust-ядро под `arm64-v8a` и `armeabi-v7a`.
 2. Проверит и соберёт Flutter UI-модуль (`flutter_module/` → Android AAR).
-3. Проверит `APP_KEY` и `app/google-services.json` из репозитория.
+3. Проверит `APP_KEY`, провалидирует `app/json/json.json` (наличие, структуру JSON и SHA-1) и передаст его в Gradle.
 4. Соберёт подписанный `app/build/outputs/apk/release/app-release.apk`, проверит подпись через `apksigner`, загрузит в Artifacts и создаст релиз `0.0.2 beta`.

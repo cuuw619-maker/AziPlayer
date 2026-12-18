@@ -1,4 +1,13 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import groovy.json.JsonSlurper
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -79,7 +88,90 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
+
+abstract class SyncFirebaseJsonTask : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val sourceJsonFile: RegularFileProperty
+
+  @get:OutputFile
+  abstract val targetGoogleServicesFile: RegularFileProperty
+
+  @TaskAction
+  fun syncAndValidate() {
+    val src = sourceJsonFile.get().asFile
+    if (!src.exists() || !src.isFile || src.length() == 0L) {
+      throw GradleException(
+        "Firebase configuration file is missing or empty: ${src.absolutePath}. " +
+          "Place your valid Firebase JSON into app/json/json.json."
+      )
+    }
+    val parsed = try {
+      JsonSlurper().parse(src)
+    } catch (e: Exception) {
+      throw GradleException(
+        "Firebase configuration in app/json/json.json is invalid JSON: ${e.message}",
+        e
+      )
+    }
+    val root = parsed as? Map<*, *>
+      ?: throw GradleException("Firebase configuration in app/json/json.json must be a JSON object.")
+    val projectInfo = root["project_info"] as? Map<*, *>
+    val projectId = projectInfo?.get("project_id")?.toString()?.trim().orEmpty()
+    if (projectId.isEmpty()) {
+      throw GradleException(
+        "Firebase configuration in app/json/json.json is missing 'project_info.project_id'."
+      )
+    }
+    val clients = root["client"] as? List<*>
+    if (clients.isNullOrEmpty()) {
+      throw GradleException(
+        "Firebase configuration in app/json/json.json must contain a non-empty 'client' array."
+      )
+    }
+    val matchingClient = clients.filterIsInstance<Map<*, *>>().firstOrNull { client ->
+      val clientInfo = client["client_info"] as? Map<*, *>
+      val androidInfo = clientInfo?.get("android_client_info") as? Map<*, *>
+      androidInfo?.get("package_name")?.toString()?.trim() == "com.azi.player"
+    } ?: throw GradleException(
+      "Firebase configuration in app/json/json.json does not contain an Android client for package 'com.azi.player'."
+    )
+    val apiKeys = matchingClient["api_key"] as? List<*>
+    val hasApiKey = apiKeys?.filterIsInstance<Map<*, *>>()
+      ?.any { !it["current_key"]?.toString()?.trim().isNullOrEmpty() } == true
+    if (!hasApiKey) {
+      throw GradleException(
+        "Firebase configuration in app/json/json.json for 'com.azi.player' is missing 'api_key[0].current_key'."
+      )
+    }
+
+    val dst = targetGoogleServicesFile.get().asFile
+    dst.parentFile?.mkdirs()
+    val srcBytes = src.readBytes()
+    if (!dst.exists() || !dst.readBytes().contentEquals(srcBytes)) {
+      dst.writeBytes(srcBytes)
+    }
+    logger.lifecycle(
+      "Firebase config verified and loaded from app/json/json.json (project_id=$projectId)."
+    )
+  }
+}
+
+val syncFirebaseJsonConfig = tasks.register<SyncFirebaseJsonTask>("syncFirebaseJsonConfig") {
+  group = "firebase"
+  description = "Validates app/json/json.json and syncs it to app/google-services.json for Google Services."
+  sourceJsonFile.set(layout.projectDirectory.file("json/json.json"))
+  targetGoogleServicesFile.set(layout.projectDirectory.file("google-services.json"))
+}
+
+tasks.matching { it.name.startsWith("process") && it.name.endsWith("GoogleServices") }.configureEach {
+  dependsOn(syncFirebaseJsonConfig)
+}
+
+tasks.named("preBuild") {
+  dependsOn(syncFirebaseJsonConfig)
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

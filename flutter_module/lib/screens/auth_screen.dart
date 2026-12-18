@@ -98,7 +98,7 @@ class AuthScreen extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(top: 14),
                           child: Text(
-                            'Google Sign-In недоступен (нет google-services.json)',
+                            'Google Sign-In недоступен (нет app/json/json.json)',
                             style: textTheme.bodySmall,
                             textAlign: TextAlign.center,
                           ),

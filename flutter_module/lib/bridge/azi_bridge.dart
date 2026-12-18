@@ -986,7 +986,7 @@ class AziBridgeController extends ChangeNotifier {
         _authError = (res?['message'] as String?) ?? 'Не удалось выполнить вход';
       } else if (status == 'cancelled') {
         _authHint =
-            'Вход отменён. Проверьте, что SHA-1 сборки добавлен в Firebase Console и app/google-services.json актуален.';
+            'Вход отменён. Проверьте, что SHA-1 сборки добавлен в Firebase Console и app/json/json.json актуален.';
       }
     } on PlatformException catch (e) {
       _authError = e.message ?? 'Не удалось выполнить вход';

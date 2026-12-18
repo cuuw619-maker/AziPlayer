@@ -39,7 +39,8 @@ class ChatVaultStore(private val appContext: Context) {
         return IdentityKeyMaterial(privateKeyB64 = pair.first, publicKeyB64 = pair.second)
     }
 
-    private fun savePrivateKey(uid: String, privB64: String): Boolean {
+    @Synchronized
+    internal fun savePrivateKey(uid: String, privB64: String): Boolean {
         return runCatching {
             val key = getOrCreateAesMasterKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -57,7 +58,8 @@ class ChatVaultStore(private val appContext: Context) {
         }
     }
 
-    private fun loadPrivateKey(uid: String): String? {
+    @Synchronized
+    internal fun loadPrivateKey(uid: String): String? {
         val ivStr = prefs.getString("priv_iv_$uid", null) ?: return null
         val ctStr = prefs.getString("priv_ct_$uid", null) ?: return null
         return runCatching {
