@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../services/azi_crash_shield.dart';
 
 class AudioTrackItem {
   const AudioTrackItem({
@@ -741,6 +742,174 @@ class ArtworkColorPalette {
   );
 }
 
+class PluginItem {
+  const PluginItem({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.author,
+    required this.category,
+    required this.enabled,
+    required this.description,
+    required this.configJson,
+    this.builtIn = false,
+  });
+
+  final String id;
+  final String name;
+  final String version;
+  final String author;
+  final String category; // shader | audio | lyrics | filter
+  final bool enabled;
+  final String description;
+  final String configJson;
+  final bool builtIn;
+
+  String get categoryLabel {
+    switch (category) {
+      case 'shader':
+        return 'Шейдер';
+      case 'audio':
+        return 'Аудио / EQ';
+      case 'lyrics':
+        return 'SyncLRC';
+      case 'filter':
+        return 'Фильтр';
+      default:
+        return category;
+    }
+  }
+
+  Map<String, Object?> toJsonMap() => <String, Object?>{
+        'id': id,
+        'name': name,
+        'version': version,
+        'author': author,
+        'category': category,
+        'enabled': enabled,
+        'description': description,
+        'configJson': configJson,
+        'builtIn': builtIn,
+      };
+
+  String toPrettyJson() => const JsonEncoder.withIndent('  ').convert(toJsonMap());
+
+  factory PluginItem.fromJsonMap(Map<Object?, Object?> map) {
+    return PluginItem(
+      id: map['id']?.toString() ?? '',
+      name: map['name']?.toString() ?? 'Плагин',
+      version: map['version']?.toString() ?? '1.0.0',
+      author: map['author']?.toString() ?? 'Пользователь',
+      category: map['category']?.toString() ?? 'shader',
+      enabled: map['enabled'] == true,
+      description: map['description']?.toString() ?? '',
+      configJson: map['configJson']?.toString() ?? '{}',
+      builtIn: map['builtIn'] == true,
+    );
+  }
+
+  static List<PluginItem> parseListJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return defaultTemplates;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List<Object?>) {
+        final out = <PluginItem>[];
+        for (final entry in decoded) {
+          if (entry is Map<Object?, Object?>) {
+            out.add(PluginItem.fromJsonMap(entry));
+          }
+        }
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {}
+    return defaultTemplates;
+  }
+
+  static const List<PluginItem> defaultTemplates = <PluginItem>[
+    PluginItem(
+      id: 'studio_glow_warm',
+      name: 'Тёплый студийный свет',
+      version: '1.0.0',
+      author: 'Azi Studio',
+      category: 'shader',
+      enabled: true,
+      description:
+          'Мягко усиливает свечение обложки и сглаживает скорость движения GLSL-облаков.',
+      configJson:
+          '{"glowIntensity":0.82,"speedMultiplier":0.88,"warmthShift":0.16,"vignetteStrength":0.56,"saturationBoost":1.10}',
+      builtIn: true,
+    ),
+    PluginItem(
+      id: 'karaoke_offset_clean',
+      name: 'SyncLRC: чистый текст',
+      version: '1.0.0',
+      author: 'Azi Studio',
+      category: 'lyrics',
+      enabled: true,
+      description:
+          'Убирает служебные метки [Verse], (Official) и позволяет задать сдвиг тайминга караоке.',
+      configJson:
+          '{"timingOffsetMs":0,"stripBrackets":true,"stripParensTags":true,"fadeInactiveAlpha":0.34}',
+      builtIn: true,
+    ),
+    PluginItem(
+      id: 'bass_focus_eq',
+      name: 'Студийный бас-контур',
+      version: '1.0.0',
+      author: 'Azi Studio',
+      category: 'audio',
+      enabled: false,
+      description:
+          'Мягкий подъём низких частот (+2.5 дБ) и разборчивость вокала для наушников.',
+      configJson:
+          '{"bassGainDb":2.5,"midGainDb":0.6,"trebleGainDb":1.0,"preampDb":-0.5}',
+      builtIn: true,
+    ),
+    PluginItem(
+      id: 'short_tracks_filter',
+      name: 'Без коротких джинглов',
+      version: '1.0.0',
+      author: 'Azi Studio',
+      category: 'filter',
+      enabled: false,
+      description:
+          'Скрывает аудиофайлы короче 35 секунд (уведомления и голосовые заметки).',
+      configJson:
+          '{"minDurationSec":35,"maxDurationSec":0,"excludeKeywords":["ringtone","voice note","alarm"]}',
+      builtIn: true,
+    ),
+  ];
+}
+
+class ShaderPluginOverrides {
+  const ShaderPluginOverrides({
+    this.glowIntensity = 0.78,
+    this.speedMultiplier = 1.0,
+    this.vignetteStrength = 0.52,
+  });
+
+  final double glowIntensity;
+  final double speedMultiplier;
+  final double vignetteStrength;
+
+  static const ShaderPluginOverrides defaults = ShaderPluginOverrides();
+
+  factory ShaderPluginOverrides.fromJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty || raw == '{}') return defaults;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<Object?, Object?>) {
+        return ShaderPluginOverrides(
+          glowIntensity: (decoded['glowIntensity'] as num?)?.toDouble() ?? 0.78,
+          speedMultiplier: (decoded['speedMultiplier'] as num?)?.toDouble() ?? 1.0,
+          vignetteStrength: (decoded['vignetteStrength'] as num?)?.toDouble() ?? 0.52,
+        );
+      }
+    } catch (_) {}
+    return defaults;
+  }
+}
+
 class AziPlayerState {
   const AziPlayerState({
     this.authMode = 'none',
@@ -792,6 +961,10 @@ class AziPlayerState {
     this.searchQuery = '',
     this.favoritesOnly = false,
     this.rustLoaded = false,
+    this.safeModeEnabled = false,
+    this.lastCrash,
+    this.plugins = PluginItem.defaultTemplates,
+    this.shaderOverrides = ShaderPluginOverrides.defaults,
     this.volume = 0.5,
     this.favoriteTrackKeys = const <String>{},
     this.tracks = const <AudioTrackItem>[],
@@ -848,6 +1021,10 @@ class AziPlayerState {
   final String searchQuery;
   final bool favoritesOnly;
   final bool rustLoaded;
+  final bool safeModeEnabled;
+  final AziCrashReport? lastCrash;
+  final List<PluginItem> plugins;
+  final ShaderPluginOverrides shaderOverrides;
   final double volume;
   final Set<String> favoriteTrackKeys;
   final List<AudioTrackItem> tracks;
@@ -995,6 +1172,14 @@ class AziPlayerState {
       searchQuery: (map['searchQuery'] as String?) ?? '',
       favoritesOnly: (map['favoritesOnly'] as bool?) ?? false,
       rustLoaded: (map['rustLoaded'] as bool?) ?? false,
+      safeModeEnabled: (map['safeModeEnabled'] as bool?) ?? false,
+      lastCrash: (map['lastCrash'] is Map<Object?, Object?>)
+          ? AziCrashReport.fromMap(map['lastCrash'] as Map<Object?, Object?>)
+          : null,
+      plugins: PluginItem.parseListJson(map['pluginsJson'] as String?),
+      shaderOverrides: ShaderPluginOverrides.fromJson(
+        map['shaderOverridesJson'] as String?,
+      ),
       volume: (map['volume'] as num?)?.toDouble() ?? 0.5,
       favoriteTrackKeys: favs,
       tracks: tracks,
@@ -1020,6 +1205,9 @@ String formatRemainingMs(int positionMs, int totalMs) {
 
 class AziBridgeController extends ChangeNotifier {
   AziBridgeController() {
+    AziCrashShield.instance.onForwardToNative = (report) {
+      unawaited(recordCrashEvent(report));
+    };
     _eventSub = _events.receiveBroadcastStream().listen(
       _onEvent,
       onError: (_) {},
@@ -1059,6 +1247,10 @@ class AziBridgeController extends ChangeNotifier {
       );
       if (initial != null) {
         _state = AziPlayerState.fromMap(initial);
+        AziCrashShield.instance.syncFromNative(
+          safeModeEnabled: _state.safeModeEnabled,
+          lastNativeCrash: _state.lastCrash,
+        );
         notifyListeners();
       }
       // Never re-run Google Credential Manager check if user is already signed in
@@ -1073,6 +1265,10 @@ class AziBridgeController extends ChangeNotifier {
   void _onEvent(dynamic raw) {
     if (raw is Map<Object?, Object?>) {
       _state = AziPlayerState.fromMap(raw);
+      AziCrashShield.instance.syncFromNative(
+        safeModeEnabled: _state.safeModeEnabled,
+        lastNativeCrash: _state.lastCrash,
+      );
       if (_state.isAuthenticated) {
         _authError = null;
         _authHint = null;
@@ -1986,6 +2182,131 @@ class AziBridgeController extends ChangeNotifier {
     } finally {
       _artPending.remove(cacheKey);
     }
+  }
+
+  // --- Declarative Plugin Sandbox & Crash Shield Bridge ---
+
+  Future<String?> savePluginJson(String rawJson) async {
+    try {
+      final res = await _commands.invokeMethod<String>(
+        'savePluginJson',
+        <String, Object?>{'rawJson': rawJson},
+      );
+      if (res != null && res.isNotEmpty) {
+        final decoded = jsonDecode(res);
+        if (decoded is Map<Object?, Object?> && decoded['ok'] != true) {
+          return decoded['error']?.toString() ?? 'Ошибка сохранения плагина.';
+        }
+      }
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      return 'Ошибка проверки JSON: $e';
+    }
+  }
+
+  Future<String?> togglePlugin(String id, bool enabled) async {
+    try {
+      final res = await _commands.invokeMethod<String>(
+        'togglePlugin',
+        <String, Object?>{'id': id, 'enabled': enabled},
+      );
+      if (res != null && res.isNotEmpty) {
+        final decoded = jsonDecode(res);
+        if (decoded is Map<Object?, Object?> && decoded['ok'] != true) {
+          return decoded['error']?.toString() ?? 'Ошибка переключения плагина.';
+        }
+      }
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> deletePlugin(String id) async {
+    try {
+      final res = await _commands.invokeMethod<String>(
+        'deletePlugin',
+        <String, Object?>{'id': id},
+      );
+      if (res != null && res.isNotEmpty) {
+        final decoded = jsonDecode(res);
+        if (decoded is Map<Object?, Object?> && decoded['ok'] != true) {
+          return decoded['error']?.toString() ?? 'Ошибка удаления плагина.';
+        }
+      }
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<void> disableAllPlugins() async {
+    AziCrashShield.instance.setSafeMode(true);
+    await _invokeVoid('disableAllPlugins');
+  }
+
+  Future<String?> importPluginsJson(String rawJson) async {
+    try {
+      final res = await _commands.invokeMethod<String>(
+        'importPluginsJson',
+        <String, Object?>{'rawJson': rawJson},
+      );
+      if (res != null && res.isNotEmpty) {
+        final decoded = jsonDecode(res);
+        if (decoded is Map<Object?, Object?> && decoded['ok'] != true) {
+          return decoded['error']?.toString() ?? 'Ошибка импорта плагинов.';
+        }
+      }
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String> exportPluginsJson() async {
+    try {
+      final res = await _commands.invokeMethod<String>('exportPluginsJson');
+      if (res != null && res.isNotEmpty) return res;
+    } catch (_) {}
+    final list = _state.plugins.map((e) => e.toJsonMap()).toList();
+    return const JsonEncoder.withIndent('  ').convert(list);
+  }
+
+  Future<void> setSafeModeEnabled(bool enabled) async {
+    AziCrashShield.instance.setSafeMode(enabled);
+    try {
+      await _commands.invokeMethod<void>(
+        'setSafeModeEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> clearLastCrashReport() async {
+    AziCrashShield.instance.dismiss();
+    await _invokeVoid('clearLastCrashReport');
+  }
+
+  Future<void> recordCrashEvent(AziCrashReport report) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'recordCrashEvent',
+        <String, Object?>{
+          'source': report.source,
+          'message': report.message,
+          'stackTrace': report.stackTrace,
+          'fatal': report.fatal,
+        },
+      );
+    } catch (_) {}
   }
 
   Future<void> _invokeVoid(String method) async {

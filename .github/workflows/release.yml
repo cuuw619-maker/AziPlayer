@@ -82,10 +82,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-flutter-pub-
 
-      - name: Test & Build Flutter Module AAR
+      - name: Install flutter_rust_bridge_codegen v2.13.0
+        uses: actions/cache@v4
+        id: frb-cache
+        with:
+          path: ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: ${{ runner.os }}-frb-codegen-2.13.0
+
+      - name: Build flutter_rust_bridge_codegen if uncached
+        if: steps.frb-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked flutter_rust_bridge_codegen --version 2.13.0
+
+      - name: Generate FRB v2 Bindings, Test & Build Flutter Module AAR
         working-directory: flutter_module
         run: |
           flutter pub get
+          flutter_rust_bridge_codegen generate || echo "::warning::FRB codegen fallback skipped; verify rust/azi_core/src/api.rs bindings."
           flutter analyze
           flutter test
           flutter build aar --no-profile --target-platform android-arm,android-arm64

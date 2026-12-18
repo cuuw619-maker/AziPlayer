@@ -56,6 +56,7 @@ import com.example.model.VoiceCallRecord
 import com.example.player.PlaybackController
 import com.example.player.PlaybackSnapshot
 import com.example.rust.AziNativeCore
+import com.example.util.CrashShield
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
@@ -78,6 +79,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -90,7 +93,9 @@ class AziFlutterBridge(
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     private val appContext = activity.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CrashShield.coroutineExceptionHandler
+    )
     private val audioRepository = LocalAudioRepository(appContext)
     private val playbackController = PlaybackController(appContext)
     private val mediaProcessor = ProfileMediaProcessor(appContext)
@@ -2160,8 +2165,203 @@ class AziFlutterBridge(
                     }
                 }
             }
+            "getLastCrashReport" -> {
+                result.success(CrashShield.getLastCrashMap())
+            }
+            "clearLastCrashReport" -> {
+                CrashShield.clearLastCrash()
+                emitState()
+                result.success(true)
+            }
+            "recordCrashEvent" -> {
+                val source = call.argument<String>("source") ?: "flutter"
+                val message = call.argument<String>("message") ?: "Неизвестный сбой"
+                val stackTrace = call.argument<String>("stackTrace") ?: ""
+                val fatal = call.argument<Boolean>("fatal") ?: false
+                val saved = CrashShield.recordCrashRaw(source, message, stackTrace, fatal)
+                emitState()
+                result.success(saved)
+            }
+            "getRustCrashLogs" -> {
+                result.success(AziNativeCore.getCrashLogsJson())
+            }
+            "setSafeModeEnabled" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                CrashShield.setSafeModeEnabled(enabled)
+                if (enabled) {
+                    val disabled = AziNativeCore.disableAllPluginsJson()
+                    if (disabled.isNotBlank() && disabled != "[]") {
+                        CrashShield.persistPluginsSnapshot(disabled)
+                    }
+                }
+                emitState()
+                result.success(mapOf("ok" to true, "safeModeEnabled" to enabled))
+            }
+            "listPlugins" -> {
+                val fromRust = AziNativeCore.listPluginsJson()
+                val json = if (fromRust.isNotBlank() && fromRust != "[]") {
+                    fromRust
+                } else {
+                    CrashShield.loadPersistedPluginsJson()
+                }
+                result.success(json)
+            }
+            "savePluginJson" -> {
+                val rawJson = call.argument<String>("rawJson") ?: ""
+                val resp = if (AziNativeCore.isLoaded) {
+                    AziNativeCore.upsertPluginJson(rawJson)
+                } else {
+                    fallbackUpsertPluginJson(rawJson)
+                }
+                if (resp.optBoolean("ok", false)) {
+                    val listJson = resp.optJSONArray("plugins")?.toString()
+                        ?: AziNativeCore.listPluginsJson()
+                    if (listJson.isNotBlank()) CrashShield.persistPluginsSnapshot(listJson)
+                    emitState()
+                }
+                result.success(resp.toString())
+            }
+            "togglePlugin" -> {
+                val id = call.argument<String>("id") ?: ""
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                val resp = if (AziNativeCore.isLoaded) {
+                    AziNativeCore.togglePlugin(id, enabled)
+                } else {
+                    fallbackTogglePlugin(id, enabled)
+                }
+                if (resp.optBoolean("ok", false)) {
+                    if (enabled) CrashShield.setSafeModeEnabled(false)
+                    val listJson = resp.optJSONArray("plugins")?.toString()
+                        ?: AziNativeCore.listPluginsJson()
+                    if (listJson.isNotBlank()) CrashShield.persistPluginsSnapshot(listJson)
+                    emitState()
+                }
+                result.success(resp.toString())
+            }
+            "deletePlugin" -> {
+                val id = call.argument<String>("id") ?: ""
+                val resp = if (AziNativeCore.isLoaded) {
+                    AziNativeCore.removePlugin(id)
+                } else {
+                    fallbackRemovePlugin(id)
+                }
+                if (resp.optBoolean("ok", false)) {
+                    val listJson = resp.optJSONArray("plugins")?.toString()
+                        ?: AziNativeCore.listPluginsJson()
+                    if (listJson.isNotBlank()) CrashShield.persistPluginsSnapshot(listJson)
+                    emitState()
+                }
+                result.success(resp.toString())
+            }
+            "disableAllPlugins" -> {
+                CrashShield.setSafeModeEnabled(true)
+                val listJson = if (AziNativeCore.isLoaded) {
+                    AziNativeCore.disableAllPluginsJson()
+                } else {
+                    fallbackDisableAllPlugins()
+                }
+                if (listJson.isNotBlank()) CrashShield.persistPluginsSnapshot(listJson)
+                emitState()
+                result.success(listJson)
+            }
+            "importPluginsJson" -> {
+                val rawJson = call.argument<String>("rawJson") ?: ""
+                val resp = if (AziNativeCore.isLoaded) {
+                    AziNativeCore.importPluginsJson(rawJson)
+                } else {
+                    JSONObject().apply {
+                        put("ok", false)
+                        put("error", "Импорт требует загруженного ядра Rust.")
+                    }
+                }
+                if (resp.optBoolean("ok", false)) {
+                    val listJson = resp.optJSONArray("plugins")?.toString() ?: ""
+                    if (listJson.isNotBlank()) CrashShield.persistPluginsSnapshot(listJson)
+                    emitState()
+                }
+                result.success(resp.toString())
+            }
+            "exportPluginsJson" -> {
+                val json = AziNativeCore.exportPluginsJson().takeIf { it.isNotBlank() }
+                    ?: CrashShield.loadPersistedPluginsJson()
+                result.success(json)
+            }
             else -> result.notImplemented()
         }
+    }
+
+    private fun fallbackUpsertPluginJson(rawJson: String): JSONObject {
+        return runCatching {
+            val incoming = JSONObject(rawJson)
+            val id = incoming.optString("id").trim().lowercase()
+            if (id.isEmpty()) return@runCatching JSONObject().put("ok", false).put("error", "Поле id обязательно.")
+            val arr = JSONArray(CrashShield.loadPersistedPluginsJson())
+            val out = JSONArray()
+            var replaced = false
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
+                if (item.optString("id").equals(id, ignoreCase = true)) {
+                    out.put(incoming)
+                    replaced = true
+                } else {
+                    out.put(item)
+                }
+            }
+            if (!replaced) out.put(incoming)
+            CrashShield.persistPluginsSnapshot(out.toString())
+            JSONObject().put("ok", true).put("plugin", incoming).put("plugins", out)
+        }.getOrElse {
+            JSONObject().put("ok", false).put("error", "Некорректный JSON плагина.")
+        }
+    }
+
+    private fun fallbackTogglePlugin(id: String, enabled: Boolean): JSONObject {
+        return runCatching {
+            val arr = JSONArray(CrashShield.loadPersistedPluginsJson())
+            var found = false
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
+                if (item.optString("id").equals(id, ignoreCase = true)) {
+                    item.put("enabled", enabled)
+                    found = true
+                }
+            }
+            if (!found) return@runCatching JSONObject().put("ok", false).put("error", "Плагин не найден.")
+            CrashShield.persistPluginsSnapshot(arr.toString())
+            JSONObject().put("ok", true).put("plugins", arr)
+        }.getOrElse {
+            JSONObject().put("ok", false).put("error", "Ошибка переключения плагина.")
+        }
+    }
+
+    private fun fallbackRemovePlugin(id: String): JSONObject {
+        return runCatching {
+            val arr = JSONArray(CrashShield.loadPersistedPluginsJson())
+            val out = JSONArray()
+            for (i in 0 until arr.length()) {
+                val item = arr.getJSONObject(i)
+                if (item.optString("id").equals(id, ignoreCase = true) && !item.optBoolean("builtIn", false)) {
+                    continue
+                }
+                out.put(item)
+            }
+            CrashShield.persistPluginsSnapshot(out.toString())
+            JSONObject().put("ok", true).put("plugins", out)
+        }.getOrElse {
+            JSONObject().put("ok", false).put("error", "Ошибка удаления плагина.")
+        }
+    }
+
+    private fun fallbackDisableAllPlugins(): String {
+        return runCatching {
+            val arr = JSONArray(CrashShield.loadPersistedPluginsJson())
+            for (i in 0 until arr.length()) {
+                arr.getJSONObject(i).put("enabled", false)
+            }
+            val text = arr.toString()
+            CrashShield.persistPluginsSnapshot(text)
+            text
+        }.getOrDefault("[]")
     }
 
     private fun readNormalizedVolume(): Double {
@@ -2304,6 +2504,11 @@ class AziFlutterBridge(
             "searchQuery" to searchQuery,
             "favoritesOnly" to favoritesOnly,
             "rustLoaded" to AziNativeCore.isLoaded,
+            "safeModeEnabled" to CrashShield.isSafeModeEnabled(),
+            "lastCrash" to CrashShield.getLastCrashMap(),
+            "pluginsJson" to (AziNativeCore.listPluginsJson().takeIf { it.isNotBlank() && it != "[]" }
+                ?: CrashShield.loadPersistedPluginsJson()),
+            "shaderOverridesJson" to AziNativeCore.getShaderOverridesJson(),
             "volume" to readNormalizedVolume(),
             "favoriteTrackKeys" to currentPrefs.favoriteTrackKeys,
             "tracks" to visibleTracks.map(::trackToMap),

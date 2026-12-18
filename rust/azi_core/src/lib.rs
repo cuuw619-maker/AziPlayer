@@ -1,6 +1,10 @@
+pub mod api;
+pub mod audio_fft;
+pub mod crash_shield;
 pub mod crypto;
 pub mod lyrics;
 pub mod messenger;
+pub mod plugins;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -555,9 +559,178 @@ pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeParseSyncLrc(
 ) -> jstring {
     let raw = read_jstring(&mut env, &raw_lrc).unwrap_or_default();
     let plain = read_jstring(&mut env, &fallback_plain).unwrap_or_default();
-    let parsed = parse_synclrc_lyrics(&raw, &plain, track_duration_ms as i64);
-    let json = serde_json::to_string(&parsed)
-        .unwrap_or_else(|_| r#"{"mode":"plain","lines":[]}"#.to_string());
+    let json = crash_shield::guard_panic_or(
+        "jni.parseSyncLrc",
+        r#"{"mode":"plain","lines":[]}"#.to_string(),
+        || {
+            let parsed = parse_synclrc_lyrics(&raw, &plain, track_duration_ms as i64);
+            let processed = plugins::apply_lyrics_plugins(parsed, 0);
+            serde_json::to_string(&processed)
+                .unwrap_or_else(|_| r#"{"mode":"plain","lines":[]}"#.to_string())
+        },
+    );
+    make_jstring(&mut env, &json)
+}
+
+// --- Crash Shield & Plugin Sandbox JNI ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeRecordCrash(
+    mut env: JNIEnv,
+    _class: JClass,
+    source: JString,
+    message: JString,
+    stack_trace: JString,
+    fatal: jboolean,
+) -> jstring {
+    let s = read_jstring(&mut env, &source).unwrap_or_default();
+    let m = read_jstring(&mut env, &message).unwrap_or_default();
+    let st = read_jstring(&mut env, &stack_trace).unwrap_or_default();
+    let entry = crash_shield::record_crash(&s, &m, &st, fatal == JNI_TRUE);
+    let json = serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_string());
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeGetCrashLogs(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let logs = crash_shield::get_crash_logs();
+    let json = serde_json::to_string(&logs).unwrap_or_else(|_| "[]".to_string());
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeClearCrashLogs(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    crash_shield::clear_crash_logs();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeSetSafeMode(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jboolean,
+) {
+    plugins::set_safe_mode(enabled == JNI_TRUE);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeListPlugins(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = crash_shield::guard_panic_or("jni.listPlugins", "[]".to_string(), || {
+        serde_json::to_string(&plugins::list_plugins()).unwrap_or_else(|_| "[]".to_string())
+    });
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeUpsertPluginJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_json: JString,
+) -> jstring {
+    let raw = read_jstring(&mut env, &raw_json).unwrap_or_default();
+    let out = match crash_shield::guard_panic("jni.upsertPlugin", || plugins::upsert_plugin_json(&raw)) {
+        Ok(Ok(manifest)) => serde_json::json!({
+            "ok": true,
+            "plugin": manifest,
+            "plugins": plugins::list_plugins(),
+        })
+        .to_string(),
+        Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    make_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeTogglePlugin(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+    enabled: jboolean,
+) -> jstring {
+    let id = read_jstring(&mut env, &plugin_id).unwrap_or_default();
+    let out = match crash_shield::guard_panic("jni.togglePlugin", || {
+        plugins::set_plugin_enabled(&id, enabled == JNI_TRUE)
+    }) {
+        Ok(Ok(list)) => serde_json::json!({ "ok": true, "plugins": list }).to_string(),
+        Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    make_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeRemovePlugin(
+    mut env: JNIEnv,
+    _class: JClass,
+    plugin_id: JString,
+) -> jstring {
+    let id = read_jstring(&mut env, &plugin_id).unwrap_or_default();
+    let out = match crash_shield::guard_panic("jni.removePlugin", || plugins::remove_plugin(&id)) {
+        Ok(Ok(list)) => serde_json::json!({ "ok": true, "plugins": list }).to_string(),
+        Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    make_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeDisableAllPlugins(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = crash_shield::guard_panic_or("jni.disableAllPlugins", "[]".to_string(), || {
+        serde_json::to_string(&plugins::disable_all_plugins()).unwrap_or_else(|_| "[]".to_string())
+    });
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeExportPluginsJson(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = crash_shield::guard_panic_or(
+        "jni.exportPlugins",
+        "[]".to_string(),
+        plugins::export_plugins_json,
+    );
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeImportPluginsJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_json: JString,
+) -> jstring {
+    let raw = read_jstring(&mut env, &raw_json).unwrap_or_default();
+    let out = match crash_shield::guard_panic("jni.importPlugins", || plugins::import_plugins_json(&raw)) {
+        Ok(Ok(list)) => serde_json::json!({ "ok": true, "plugins": list }).to_string(),
+        Ok(Err(err)) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+        Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+    };
+    make_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeGetShaderOverridesJson(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = crash_shield::guard_panic_or(
+        "jni.shaderOverrides",
+        "{}".to_string(),
+        || serde_json::to_string(&plugins::active_shader_overrides()).unwrap_or_else(|_| "{}".to_string()),
+    );
     make_jstring(&mut env, &json)
 }
 
@@ -798,5 +971,40 @@ mod tests {
         assert_eq!(parsed.lines[0].words[1].text, "город");
         assert_eq!(parsed.lines[0].words[1].start_ms, 12_900);
         assert_eq!(parsed.lines[0].words[2].text, "спит");
+    }
+
+    #[test]
+    fn crash_shield_catches_panics_and_logs_them() {
+        crash_shield::clear_crash_logs();
+        let res: Result<i32, String> = crash_shield::guard_panic("test.panic", || {
+            panic!("boom inside rust");
+        });
+        assert!(res.is_err());
+        let logs = crash_shield::get_crash_logs();
+        assert!(!logs.is_empty());
+        assert_eq!(logs[0].source, "test.panic");
+        assert!(logs[0].message.contains("boom inside rust"));
+    }
+
+    #[test]
+    fn plugin_sandbox_rejects_dcl_and_validates_declarative_json() {
+        let bad = r#"{"id":"evil","name":"Evil","version":"1.0","author":"x","category":"shader","enabled":true,"description":"dcl","configJson":"{\"path\":\"evil.dex\"}"}"#;
+        assert!(plugins::validate_plugin_json(bad).is_err());
+
+        let good = r#"{"id":"custom_neon_glow","name":"Неон","version":"1.0.0","author":"User","category":"shader","enabled":true,"description":"Мягкое свечение","configJson":"{\"glowIntensity\":1.15,\"speedMultiplier\":1.2}"}"#;
+        let validated = plugins::validate_plugin_json(good).expect("valid plugin");
+        assert_eq!(validated.id, "custom_neon_glow");
+        assert_eq!(validated.category, "shader");
+    }
+
+    #[test]
+    fn fft_bars_and_smoothing_stay_normalized() {
+        let wave: Vec<f32> = (0..256).map(|i| ((i as f32) * 0.25).sin()).collect();
+        let raw = audio_fft::compute_fft_bars(&wave, 16);
+        assert_eq!(raw.len(), 16);
+        assert!(raw.iter().all(|v| (0.0..=1.0).contains(v)));
+        let smoothed = audio_fft::smooth_bars(&vec![0.0; 16], &raw, 0.5, 0.2);
+        let energy = audio_fft::compute_energy(&smoothed);
+        assert!((0.0..=1.0).contains(&energy));
     }
 }

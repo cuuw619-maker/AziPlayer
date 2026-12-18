@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import com.example.bridge.AziFlutterBridge
+import com.example.util.CrashShield
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -17,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var pendingMediaTarget: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashShield.install(this)
         super.onCreate(savedInstanceState)
         configureHighRefreshRate()
     }

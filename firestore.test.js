@@ -819,3 +819,72 @@ test("Friend-only E2EE voice calls enforce accepted chat, state machine, termina
     })
   );
 });
+
+test("Chief admin re-entry skips existing badges/admin createdAt overwrite", async () => {
+  const adminDb = adminContext(true).firestore();
+  const initialCreatedAt = new Date(Date.now() - 60000);
+  const laterUpdatedAt = new Date(Date.now() - 1000);
+
+  // Seed legacy profile missing verified/shortNicknameAllowed and existing badges/admin
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("publicProfiles").doc(ADMIN_UID).set({
+      uid: ADMIN_UID,
+      displayName: "Leonid",
+      extraNicknames: [],
+      searchableNicknames: [],
+      badges: ["admin"],
+      isAdmin: true,
+      verified: false,
+      shortNicknameAllowed: false,
+      hasPendingMedia: false,
+      pendingMediaType: "none",
+      bannerKind: "none",
+      fullListensCount: 0,
+      isDiscoverable: true,
+      createdAt: initialCreatedAt,
+      updatedAt: initialCreatedAt,
+    });
+    await db.collection("publicProfiles").doc(ADMIN_UID).collection("badges").doc("admin").set({
+      badgeId: "admin",
+      title: "Главный администратор",
+      description: "Создатель и главный администратор Azi Player",
+      iconKey: "shield_crown",
+      grantedByUid: ADMIN_UID,
+      createdAt: initialCreatedAt,
+    });
+  });
+
+  // Unverified email claim for admin fails when escalating verified false -> true
+  const unverifiedAdminDb = adminContext(false).firestore();
+  await assertFails(
+    unverifiedAdminDb.collection("publicProfiles").doc(ADMIN_UID).update({
+      verified: true,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Old buggy behavior: overwriting existing badges/admin with a new createdAt triggers PERMISSION_DENIED
+  await assertFails(
+    adminDb.collection("publicProfiles").doc(ADMIN_UID).collection("badges").doc("admin").set({
+      badgeId: "admin",
+      title: "Главный администратор",
+      description: "Создатель и главный администратор Azi Player",
+      iconKey: "shield_crown",
+      grantedByUid: ADMIN_UID,
+      createdAt: laterUpdatedAt,
+    })
+  );
+
+  // Fixed behavior: only update profile flags when badge already exists
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ADMIN_UID).update({
+      isAdmin: true,
+      verified: true,
+      shortNicknameAllowed: true,
+      badges: ["admin"],
+      updatedAt: laterUpdatedAt,
+    })
+  );
+});
+

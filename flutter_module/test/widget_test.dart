@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:azi_flutter_module/bridge/azi_bridge.dart';
 import 'package:azi_flutter_module/main.dart';
+import 'package:azi_flutter_module/services/azi_crash_shield.dart';
 import 'package:azi_flutter_module/theme/azi_theme.dart';
 
 void main() {
@@ -126,7 +127,7 @@ void main() {
 
     expect(find.text('Azi Player'), findsOneWidget);
     expect(find.text('Войти через Google'), findsOneWidget);
-    expect(find.text('Продолжить как гость'), findsOneWidget);
+    expect(find.text('Продолжить без аккаунта'), findsOneWidget);
   });
 
   testWidgets('Guest Library shows Песни and Профиль bottom tabs and switches', (tester) async {
@@ -168,8 +169,15 @@ void main() {
 
     expect(find.text('Песни'), findsWidgets);
     expect(find.text('Чат'), findsWidgets);
+    expect(find.text('Плагины'), findsWidgets);
     expect(find.text('Профиль'), findsWidgets);
     expect(find.text('Monochrome Pulse'), findsOneWidget);
+
+    await tester.tap(find.text('Плагины').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Создать плагин'), findsOneWidget);
+    expect(find.text('Тёплый студийный свет'), findsOneWidget);
 
     await tester.tap(find.text('Чат').last);
     await tester.pumpAndSettle();
@@ -260,5 +268,45 @@ void main() {
     expect(endedCall.isEnded, isTrue);
     expect(endedCall.isActive, isFalse);
     expect(endedCall.isRinging, isFalse);
+  });
+
+  test('PluginItem and ShaderPluginOverrides parse declarative JSON safely', () {
+    final parsed = PluginItem.parseListJson(
+      '[{"id":"neon_glow","name":"Неон","version":"1.0.0","author":"User","category":"shader","enabled":true,"description":"GLSL preset","configJson":"{\\"glowIntensity\\":1.2}"}]',
+    );
+    expect(parsed.length, 1);
+    expect(parsed.first.id, 'neon_glow');
+    expect(parsed.first.categoryLabel, 'Шейдер');
+    expect(parsed.first.enabled, isTrue);
+
+    final shader = ShaderPluginOverrides.fromJson(
+      '{"glowIntensity":1.15,"speedMultiplier":0.7,"vignetteStrength":0.4}',
+    );
+    expect(shader.glowIntensity, closeTo(1.15, 0.001));
+    expect(shader.speedMultiplier, closeTo(0.7, 0.001));
+    expect(shader.vignetteStrength, closeTo(0.4, 0.001));
+  });
+
+  testWidgets('Crash Shield intercepts errors and renders recovery overlay', (tester) async {
+    final controller = AziBridgeController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AziPlayerApp(controller: controller));
+    await tester.pump();
+
+    AziCrashShield.instance.recordError(
+      source: 'rust.test',
+      message: 'Simulated panic in test',
+      stackTrace: '#0 test',
+    );
+    await tester.pump();
+
+    expect(find.text('Перехвачен сбой'), findsOneWidget);
+    expect(find.text('Источник: Rust-ядро'), findsOneWidget);
+    expect(find.text('Отключить плагины (Безопасный режим)'), findsOneWidget);
+
+    AziCrashShield.instance.dismiss();
+    await tester.pump();
+    expect(find.text('Перехвачен сбой'), findsNothing);
   });
 }

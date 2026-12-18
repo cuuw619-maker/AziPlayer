@@ -78,6 +78,25 @@ object AziNativeCore {
         messagesJson: String
     ): String
 
+    // Crash Shield & Plugin Sandbox JNI
+    private external fun nativeRecordCrash(
+        source: String,
+        message: String,
+        stackTrace: String,
+        fatal: Boolean
+    ): String
+    private external fun nativeGetCrashLogs(): String
+    private external fun nativeClearCrashLogs()
+    private external fun nativeSetSafeMode(enabled: Boolean)
+    private external fun nativeListPlugins(): String
+    private external fun nativeUpsertPluginJson(rawJson: String): String
+    private external fun nativeTogglePlugin(pluginId: String, enabled: Boolean): String
+    private external fun nativeRemovePlugin(pluginId: String): String
+    private external fun nativeDisableAllPlugins(): String
+    private external fun nativeExportPluginsJson(): String
+    private external fun nativeImportPluginsJson(rawJson: String): String
+    private external fun nativeGetShaderOverridesJson(): String
+
     fun setTracks(tracks: List<AudioTrack>): Int {
         if (!isLoaded) return tracks.size
         val arr = JSONArray()
@@ -274,5 +293,109 @@ object AziNativeCore {
             messagesJson
         )
         return runCatching { JSONArray(out) }.getOrElse { JSONArray() }
+    }
+
+    fun recordCrash(source: String, message: String, stackTrace: String, fatal: Boolean): String {
+        if (!isLoaded) return ""
+        return runCatching { nativeRecordCrash(source, message, stackTrace, fatal) }.getOrDefault("")
+    }
+
+    fun getCrashLogsJson(): String {
+        if (!isLoaded) return "[]"
+        return runCatching { nativeGetCrashLogs() }.getOrDefault("[]")
+    }
+
+    fun clearCrashLogs() {
+        if (!isLoaded) return
+        runCatching { nativeClearCrashLogs() }
+    }
+
+    fun setSafeMode(enabled: Boolean) {
+        if (!isLoaded) return
+        runCatching { nativeSetSafeMode(enabled) }
+    }
+
+    fun listPluginsJson(): String {
+        if (!isLoaded) return ""
+        return runCatching { nativeListPlugins() }.getOrDefault("")
+    }
+
+    fun upsertPluginJson(rawJson: String): JSONObject {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "Rust-песочница не загружена.")
+            }
+        }
+        val raw = runCatching { nativeUpsertPluginJson(rawJson) }.getOrDefault("")
+        return runCatching { JSONObject(raw) }.getOrElse {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", "Ошибка валидации плагина в Rust.")
+            }
+        }
+    }
+
+    fun togglePlugin(pluginId: String, enabled: Boolean): JSONObject {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "Rust-песочница не загружена.")
+            }
+        }
+        val raw = runCatching { nativeTogglePlugin(pluginId, enabled) }.getOrDefault("")
+        return runCatching { JSONObject(raw) }.getOrElse {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", "Ошибка переключения плагина.")
+            }
+        }
+    }
+
+    fun removePlugin(pluginId: String): JSONObject {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "Rust-песочница не загружена.")
+            }
+        }
+        val raw = runCatching { nativeRemovePlugin(pluginId) }.getOrDefault("")
+        return runCatching { JSONObject(raw) }.getOrElse {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", "Ошибка удаления плагина.")
+            }
+        }
+    }
+
+    fun disableAllPluginsJson(): String {
+        if (!isLoaded) return "[]"
+        return runCatching { nativeDisableAllPlugins() }.getOrDefault("[]")
+    }
+
+    fun exportPluginsJson(): String {
+        if (!isLoaded) return ""
+        return runCatching { nativeExportPluginsJson() }.getOrDefault("")
+    }
+
+    fun importPluginsJson(rawJson: String): JSONObject {
+        if (!isLoaded) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", "Rust-песочница не загружена.")
+            }
+        }
+        val raw = runCatching { nativeImportPluginsJson(rawJson) }.getOrDefault("")
+        return runCatching { JSONObject(raw) }.getOrElse {
+            JSONObject().apply {
+                put("ok", false)
+                put("error", "Ошибка импорта плагинов.")
+            }
+        }
+    }
+
+    fun getShaderOverridesJson(): String {
+        if (!isLoaded) return "{}"
+        return runCatching { nativeGetShaderOverridesJson() }.getOrDefault("{}")
     }
 }

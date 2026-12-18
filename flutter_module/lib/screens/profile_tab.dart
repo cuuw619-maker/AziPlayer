@@ -3,6 +3,7 @@ import '../bridge/azi_bridge.dart';
 import '../screens/user_profile_detail_screen.dart';
 import '../theme/azi_theme.dart';
 import '../widgets/azi_logo.dart';
+import '../widgets/azi_studio_ui.dart';
 import '../widgets/azi_svg_icons.dart';
 import '../widgets/profile_banner_view.dart';
 
@@ -558,46 +559,23 @@ class _ProfileTabState extends State<ProfileTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _AdminQueueTabChip(
-                        label: 'Доступ 3+',
-                        count: state.adminPendingShortNickRequests.length,
-                        selected: _adminSectionIndex == 0,
-                        onTap: () => setState(() => _adminSectionIndex = 0),
-                      ),
-                      const SizedBox(width: 8),
-                      _AdminQueueTabChip(
-                        label: 'Никнеймы',
-                        count: state.adminPendingRequests.length,
-                        selected: _adminSectionIndex == 1,
-                        onTap: () => setState(() => _adminSectionIndex = 1),
-                      ),
-                      const SizedBox(width: 8),
-                      _AdminQueueTabChip(
-                        label: 'Медиа',
-                        count: state.adminPendingMedia.length,
-                        selected: _adminSectionIndex == 2,
-                        onTap: () => setState(() => _adminSectionIndex = 2),
-                      ),
-                      const SizedBox(width: 8),
-                      _AdminQueueTabChip(
-                        label: 'Эмодзи',
-                        count: state.adminPendingCustomEmojis.length,
-                        selected: _adminSectionIndex == 3,
-                        onTap: () => setState(() => _adminSectionIndex = 3),
-                      ),
-                      const SizedBox(width: 8),
-                      _AdminQueueTabChip(
-                        label: 'Жалобы',
-                        count: state.adminMessageReports.length,
-                        selected: _adminSectionIndex == 4,
-                        onTap: () => setState(() => _adminSectionIndex = 4),
-                      ),
-                    ],
-                  ),
+                AziSegmentedRail(
+                  labels: const <String>[
+                    'Доступ 3+',
+                    'Никнеймы',
+                    'Медиа',
+                    'Эмодзи',
+                    'Жалобы',
+                  ],
+                  badges: <int>[
+                    state.adminPendingShortNickRequests.length,
+                    state.adminPendingRequests.length,
+                    state.adminPendingMedia.length,
+                    state.adminPendingCustomEmojis.length,
+                    state.adminMessageReports.length,
+                  ],
+                  selectedIndex: _adminSectionIndex,
+                  onSelected: (idx) => setState(() => _adminSectionIndex = idx),
                 ),
                 const SizedBox(height: 12),
                 _buildAdminQueueBody(state, scheme, textTheme),
@@ -1154,29 +1132,6 @@ class _ProfileTabState extends State<ProfileTab> {
               .toList(growable: false),
         );
     }
-  }
-}
-
-class _AdminQueueTabChip extends StatelessWidget {
-  const _AdminQueueTabChip({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(count > 0 ? '$label ($count)' : label),
-      selected: selected,
-      onSelected: (_) => onTap(),
-    );
   }
 }
 

@@ -240,25 +240,35 @@ class AziTheme {
 
   static ThemeData _themeFromScheme(ColorScheme scheme) {
     final textTheme = _buildTextTheme(scheme);
+    final hairline = scheme.brightness == Brightness.dark
+        ? const Color(0x14FFFFFF)
+        : const Color(0x140A0A0D);
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surfaceContainerLowest,
+      scaffoldBackgroundColor: scheme.brightness == Brightness.dark
+          ? const Color(0xFF0A0A0D)
+          : const Color(0xFFF4F3EF),
       fontFamily: 'Inter',
       textTheme: textTheme,
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: scheme.primary.withValues(alpha: 0.08),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          shape: const StadiumBorder(),
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           textStyle: textTheme.labelLarge,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          shape: const StadiumBorder(),
-          side: BorderSide(color: scheme.outline),
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          side: BorderSide(color: hairline),
           textStyle: textTheme.labelLarge,
         ),
       ),
@@ -267,40 +277,29 @@ class AziTheme {
           minimumSize: const Size(48, 48),
         ),
       ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 68,
-        backgroundColor: scheme.surfaceContainerLow,
-        indicatorColor: scheme.primaryContainer,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            size: 22,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
-          );
-        }),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return textTheme.labelMedium?.copyWith(
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-          );
-        }),
+      chipTheme: ChipThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        side: BorderSide(color: hairline),
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 4,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
         activeTrackColor: scheme.primary,
         inactiveTrackColor: scheme.surfaceContainerHigh,
         thumbColor: scheme.primary,
-        overlayColor: scheme.primary.withValues(alpha: 0.16),
+        overlayColor: scheme.primary.withValues(alpha: 0.14),
       ),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: scheme.surfaceContainer,
+        color: scheme.brightness == Brightness.dark
+            ? const Color(0xFF131419)
+            : const Color(0xFFFFFFFF),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: hairline),
         ),
       ),
     );
