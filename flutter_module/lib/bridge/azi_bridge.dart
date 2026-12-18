@@ -640,6 +640,84 @@ class MessageReportItem {
   }
 }
 
+class VoiceCallItem {
+  const VoiceCallItem({
+    required this.callId,
+    required this.chatId,
+    required this.callerUid,
+    required this.calleeUid,
+    required this.peerUid,
+    required this.peerDisplayName,
+    this.peerNickname,
+    this.peerVerified = false,
+    this.peerIsAdmin = false,
+    this.peerAvatarBytes,
+    this.isCaller = true,
+    this.callKind = 'voice',
+    this.status = 'ringing',
+    this.callerMuted = false,
+    this.calleeMuted = false,
+    this.myMuted = false,
+    this.peerMuted = false,
+    this.endedByUid,
+    this.startedAtMs = 0,
+    this.endedAtMs = 0,
+    this.createdAtMs = 0,
+    this.fingerprint = '',
+  });
+
+  final String callId;
+  final String chatId;
+  final String callerUid;
+  final String calleeUid;
+  final String peerUid;
+  final String peerDisplayName;
+  final String? peerNickname;
+  final bool peerVerified;
+  final bool peerIsAdmin;
+  final Uint8List? peerAvatarBytes;
+  final bool isCaller;
+  final String callKind;
+  final String status;
+  final bool callerMuted;
+  final bool calleeMuted;
+  final bool myMuted;
+  final bool peerMuted;
+  final String? endedByUid;
+  final int startedAtMs;
+  final int endedAtMs;
+  final int createdAtMs;
+  final String fingerprint;
+
+  factory VoiceCallItem.fromMap(Map<Object?, Object?> map) {
+    final rawAvatar = map['peerAvatarBytes'];
+    return VoiceCallItem(
+      callId: (map['callId'] as String?) ?? '',
+      chatId: (map['chatId'] as String?) ?? '',
+      callerUid: (map['callerUid'] as String?) ?? '',
+      calleeUid: (map['calleeUid'] as String?) ?? '',
+      peerUid: (map['peerUid'] as String?) ?? '',
+      peerDisplayName: (map['peerDisplayName'] as String?) ?? 'Друг',
+      peerNickname: map['peerNickname'] as String?,
+      peerVerified: (map['peerVerified'] as bool?) ?? false,
+      peerIsAdmin: (map['peerIsAdmin'] as bool?) ?? false,
+      peerAvatarBytes: rawAvatar is Uint8List ? rawAvatar : null,
+      isCaller: (map['isCaller'] as bool?) ?? true,
+      callKind: (map['callKind'] as String?) ?? 'voice',
+      status: (map['status'] as String?) ?? 'ringing',
+      callerMuted: (map['callerMuted'] as bool?) ?? false,
+      calleeMuted: (map['calleeMuted'] as bool?) ?? false,
+      myMuted: (map['myMuted'] as bool?) ?? false,
+      peerMuted: (map['peerMuted'] as bool?) ?? false,
+      endedByUid: map['endedByUid'] as String?,
+      startedAtMs: (map['startedAtMs'] as num?)?.toInt() ?? 0,
+      endedAtMs: (map['endedAtMs'] as num?)?.toInt() ?? 0,
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+      fingerprint: (map['fingerprint'] as String?) ?? '',
+    );
+  }
+}
+
 class ArtworkColorPalette {
   const ArtworkColorPalette({
     required this.dominantArgb,
@@ -694,6 +772,12 @@ class AziPlayerState {
     this.voicePlaybackPosMs = 0,
     this.voicePlaybackDurMs = 0,
     this.isVoicePlaying = false,
+    this.activeCall,
+    this.incomingCall,
+    this.callMuted = false,
+    this.callSpeaker = false,
+    this.callFingerprint = '',
+    this.callDurationSec = 0,
     this.badgeCatalog = const <BadgeDetail>[],
     this.darkTheme = true,
     this.accentPalette = 'platinum',
@@ -744,6 +828,12 @@ class AziPlayerState {
   final int voicePlaybackPosMs;
   final int voicePlaybackDurMs;
   final bool isVoicePlaying;
+  final VoiceCallItem? activeCall;
+  final VoiceCallItem? incomingCall;
+  final bool callMuted;
+  final bool callSpeaker;
+  final String callFingerprint;
+  final int callDurationSec;
   final List<BadgeDetail> badgeCatalog;
   final bool darkTheme;
   final String accentPalette;
@@ -787,6 +877,15 @@ class AziPlayerState {
     final rawProfile = map['myProfile'] as Map<Object?, Object?>?;
     final myProfile =
         rawProfile != null ? PublicProfileModel.fromMap(rawProfile) : null;
+
+    final rawActiveCall = map['activeCall'] as Map<Object?, Object?>?;
+    final activeCall =
+        rawActiveCall != null ? VoiceCallItem.fromMap(rawActiveCall) : null;
+
+    final rawIncomingCall = map['incomingCall'] as Map<Object?, Object?>?;
+    final incomingCall = rawIncomingCall != null
+        ? VoiceCallItem.fromMap(rawIncomingCall)
+        : null;
 
     return AziPlayerState(
       authMode: (map['authMode'] as String?) ?? 'none',
@@ -873,6 +972,12 @@ class AziPlayerState {
       voicePlaybackPosMs: (map['voicePlaybackPosMs'] as num?)?.toInt() ?? 0,
       voicePlaybackDurMs: (map['voicePlaybackDurMs'] as num?)?.toInt() ?? 0,
       isVoicePlaying: (map['isVoicePlaying'] as bool?) ?? false,
+      activeCall: activeCall,
+      incomingCall: incomingCall,
+      callMuted: (map['callMuted'] as bool?) ?? false,
+      callSpeaker: (map['callSpeaker'] as bool?) ?? false,
+      callFingerprint: (map['callFingerprint'] as String?) ?? '',
+      callDurationSec: (map['callDurationSec'] as num?)?.toInt() ?? 0,
       badgeCatalog: (map['badgeCatalog'] as List<Object?>? ?? const [])
           .whereType<Map<Object?, Object?>>()
           .map(BadgeDetail.fromMap)
@@ -1643,6 +1748,68 @@ class AziBridgeController extends ChangeNotifier {
       return e.toString();
     }
   }
+
+  // === Friend-to-Friend E2EE Voice Calls ===
+  Future<(String? callId, String? error)> startFriendCall({
+    required String peerUid,
+    required String peerDisplayName,
+    String chatId = '',
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'startFriendCall',
+        {
+          'peerUid': peerUid,
+          'peerDisplayName': peerDisplayName,
+          'chatId': chatId,
+        },
+      );
+      if (res?['status'] == 'error' || res?['status'] == 'denied') {
+        return (null, (res?['message'] as String?) ?? 'Не удалось начать звонок');
+      }
+      return (res?['callId'] as String?, null);
+    } catch (e) {
+      return (null, e.toString());
+    }
+  }
+
+  Future<(String? callId, String? error)> acceptIncomingCall({
+    String? callId,
+  }) async {
+    try {
+      final res = await _commands.invokeMapMethod<Object?, Object?>(
+        'acceptIncomingCall',
+        {'callId': callId},
+      );
+      if (res?['status'] == 'error' || res?['status'] == 'denied') {
+        return (null, (res?['message'] as String?) ?? 'Не удалось принять звонок');
+      }
+      return (res?['callId'] as String?, null);
+    } catch (e) {
+      return (null, e.toString());
+    }
+  }
+
+  Future<void> declineIncomingCall({String? callId}) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'declineIncomingCall',
+        {'callId': callId},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> endActiveCall({String? callId}) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'endActiveCall',
+        {'callId': callId},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> toggleCallMute() => _invokeVoid('toggleCallMute');
+  Future<void> toggleCallSpeaker() => _invokeVoid('toggleCallSpeaker');
 
   // === Library & Audio ===
   Future<void> requestAudioPermission() => _invokeVoid('requestAudioPermission');

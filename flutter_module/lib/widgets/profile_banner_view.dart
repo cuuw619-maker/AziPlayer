@@ -126,73 +126,86 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                   child: _buildBannerSurface(scheme, showPendingPreview),
                 ),
 
-                // Owner pending-review status pill on banner
-                if (showPendingPreview)
+                // Combined top banner overlay: pending-review badge + edit pills (prevents horizontal overlap)
+                if (showPendingPreview || widget.isOwnProfile)
                   Positioned(
-                    left: 12,
                     top: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.68),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0xFFF2B94B).withValues(alpha: 0.8),
-                          width: 0.9,
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.hourglass_top_rounded,
-                            size: 14,
-                            color: Color(0xFFF2B94B),
+                    left: 12,
+                    right: 12,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: showPendingPreview
+                                ? Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.68),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFFF2B94B)
+                                            .withValues(alpha: 0.8),
+                                        width: 0.9,
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.hourglass_top_rounded,
+                                          size: 14,
+                                          color: Color(0xFFF2B94B),
+                                        ),
+                                        SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            'На проверке у администратора',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
                           ),
-                          SizedBox(width: 5),
-                          Text(
-                            'На проверке у администратора',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        ),
+                        if (widget.isOwnProfile) ...[
+                          const SizedBox(width: 8),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (p.bannerKind != 'none' &&
+                                  widget.onClearBanner != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: _BannerActionPill(
+                                    icon: Icons.close_rounded,
+                                    tooltip: 'Убрать баннер',
+                                    onTap: widget.isProcessingMedia
+                                        ? null
+                                        : widget.onClearBanner,
+                                  ),
+                                ),
+                              _BannerActionPill(
+                                icon: Icons.wallpaper_rounded,
+                                tooltip: 'Изменить баннер (фото или видео до 5с)',
+                                onTap: widget.isProcessingMedia
+                                    ? null
+                                    : widget.onPickBanner,
+                              ),
+                            ],
                           ),
                         ],
-                      ),
-                    ),
-                  ),
-
-                // Edit banner trigger overlay
-                if (widget.isOwnProfile)
-                  Positioned(
-                    top: 10,
-                    right: 10,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (p.bannerKind != 'none' &&
-                            widget.onClearBanner != null)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: _BannerActionPill(
-                              icon: Icons.close_rounded,
-                              tooltip: 'Убрать баннер',
-                              onTap: widget.isProcessingMedia
-                                  ? null
-                                  : widget.onClearBanner,
-                            ),
-                          ),
-                        _BannerActionPill(
-                          icon: Icons.wallpaper_rounded,
-                          tooltip: 'Изменить баннер (фото или видео до 5с)',
-                          onTap: widget.isProcessingMedia
-                              ? null
-                              : widget.onPickBanner,
-                        ),
                       ],
                     ),
                   ),
@@ -298,22 +311,30 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                   ),
                 ),
 
-                // Edit name/bio action on bottom-right under banner
+                // Edit name/bio action on bottom-right under banner (bounded away from avatar)
                 if (widget.isOwnProfile && widget.onEditProfileInfo != null)
                   Positioned(
+                    left: 112,
                     right: 12,
                     bottom: 0,
-                    child: OutlinedButton.icon(
-                      onPressed: widget.onEditProfileInfo,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(48, 40),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed: widget.onEditProfileInfo,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 40),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text(
+                          'Изменить',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('Изменить'),
                     ),
                   ),
               ],

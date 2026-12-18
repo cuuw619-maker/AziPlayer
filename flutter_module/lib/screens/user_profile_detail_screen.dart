@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/call_screen.dart';
 import '../screens/chat_room_screen.dart';
 import '../widgets/azi_svg_icons.dart';
 import '../widgets/profile_banner_view.dart';
@@ -77,6 +78,33 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
       return;
     }
     setState(() => _statusMessage = 'Заявка в защищённый чат отправлена.');
+  }
+
+  Future<void> _callUser(PublicProfileModel p, ChatThreadItem chat) async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    final (_, err) = await widget.bridge.startFriendCall(
+      peerUid: p.uid,
+      peerDisplayName: p.displayName,
+      chatId: chat.chatId,
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (err != null) {
+      setState(() => _statusMessage = err);
+      return;
+    }
+    await Navigator.of(context).push(
+      AziSlidePageRoute<void>(
+        builder: (_) => CallScreen(
+          bridge: widget.bridge,
+          initialPeerName: p.displayName,
+          initialPeerNickname: p.primaryNickname,
+        ),
+      ),
+    );
   }
 
   void _inspectBadge(BadgeDetail badge) {
@@ -272,13 +300,50 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                       ),
                       if (!isMe && state.isGoogleUser) ...[
                         const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: _busy ? null : () => _messageUser(p),
-                            icon: const Icon(Icons.chat_bubble_outline_rounded),
-                            label: const Text('Написать в чат (E2EE)'),
-                          ),
+                        Builder(
+                          builder: (_) {
+                            final existingChat = state.chats
+                                .where((c) => c.peerUid == p.uid)
+                                .firstOrNull;
+                            if (existingChat != null) {
+                              return Row(
+                                children: [
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _messageUser(p),
+                                      icon: const Icon(
+                                        Icons.chat_bubble_outline_rounded,
+                                      ),
+                                      label: const Text('Чат (E2EE)'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _callUser(p, existingChat),
+                                      icon: const Icon(Icons.call_rounded),
+                                      label: const Text('Позвонить'),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            return SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed:
+                                    _busy ? null : () => _messageUser(p),
+                                icon: const Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                ),
+                                label: const Text('Написать в чат (E2EE)'),
+                              ),
+                            );
+                          },
                         ),
                       ],
                       if (_statusMessage != null) ...[

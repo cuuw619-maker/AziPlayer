@@ -808,5 +808,175 @@ service cloud.firestore {
 
       allow delete: if isChiefAdmin() && isValidId(reportId);
     }
+
+    function isValidVoiceCall(data) {
+      return data.callId is string &&
+             isValidId(data.callId) &&
+             data.chatId is string &&
+             isValidId(data.chatId) &&
+             data.callerUid is string &&
+             isValidId(data.callerUid) &&
+             data.calleeUid is string &&
+             isValidId(data.calleeUid) &&
+             data.callerUid != data.calleeUid &&
+             data.participantUids is list &&
+             data.participantUids.size() == 2 &&
+             data.callerUid in data.participantUids &&
+             data.calleeUid in data.participantUids &&
+             data.callerDisplayName is string &&
+             data.callerDisplayName.size() >= 1 &&
+             data.callerDisplayName.size() <= 64 &&
+             data.calleeDisplayName is string &&
+             data.calleeDisplayName.size() >= 1 &&
+             data.calleeDisplayName.size() <= 64 &&
+             (!('callerNickname' in data) || (data.callerNickname is string && data.callerNickname.size() <= 32)) &&
+             (!('calleeNickname' in data) || (data.calleeNickname is string && data.calleeNickname.size() <= 32)) &&
+             data.callKind is string &&
+             data.callKind == 'voice' &&
+             data.status is string &&
+             data.status in ['ringing', 'active', 'declined', 'ended', 'missed'] &&
+             data.callerMuted is bool &&
+             data.calleeMuted is bool &&
+             (!('endedByUid' in data) || isValidId(data.endedByUid)) &&
+             data.startedAtMs is int &&
+             data.startedAtMs >= 0 &&
+             data.endedAtMs is int &&
+             data.endedAtMs >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function hasAcceptedChatWithPeer(chatId, callerUid, calleeUid) {
+      return isValidId(chatId) &&
+             exists(/databases/$(database)/documents/chats/$(chatId)) &&
+             callerUid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
+             calleeUid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+    }
+
+    // 11. Friend-to-Friend E2EE Voice Calls (participant-only; zero admin read)
+    match /calls/{callId} {
+      allow get: if isSignedIn() &&
+                    isValidId(callId) &&
+                    request.auth.uid in existing().participantUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().participantUids &&
+                     request.query.limit <= 30;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       incoming().callId == callId &&
+                       incoming().callerUid == request.auth.uid &&
+                       incoming().status == 'ringing' &&
+                       incoming().callerMuted == false &&
+                       incoming().calleeMuted == false &&
+                       incoming().endedAtMs == 0 &&
+                       !('endedByUid' in incoming()) &&
+                       incoming().keys().hasAll(['callId', 'chatId', 'callerUid', 'calleeUid', 'participantUids', 'callerDisplayName', 'calleeDisplayName', 'callKind', 'status', 'callerMuted', 'calleeMuted', 'startedAtMs', 'endedAtMs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callId', 'chatId', 'callerUid', 'calleeUid', 'participantUids', 'callerDisplayName', 'calleeDisplayName', 'callerNickname', 'calleeNickname', 'callKind', 'status', 'callerMuted', 'calleeMuted', 'startedAtMs', 'endedAtMs', 'createdAt', 'updatedAt']) &&
+                       isValidVoiceCall(incoming()) &&
+                       hasAcceptedChatWithPeer(incoming().chatId, incoming().callerUid, incoming().calleeUid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().participantUids &&
+                       !(existing().status in ['ended', 'declined', 'missed']) &&
+                       incoming().callId == existing().callId &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().callerUid == existing().callerUid &&
+                       incoming().calleeUid == existing().calleeUid &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().callKind == existing().callKind &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidVoiceCall(incoming()) &&
+                       (
+                         (
+                           existing().status == 'ringing' &&
+                           request.auth.uid == existing().calleeUid &&
+                           incoming().status == 'active' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAtMs', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().status == 'ringing' &&
+                           request.auth.uid == existing().calleeUid &&
+                           incoming().status == 'declined' &&
+                           incoming().endedByUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedByUid', 'endedAtMs', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().status == 'ringing' &&
+                           request.auth.uid == existing().callerUid &&
+                           incoming().status in ['ended', 'missed'] &&
+                           incoming().endedByUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedByUid', 'endedAtMs', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().status == 'active' &&
+                           incoming().status == 'ended' &&
+                           incoming().endedByUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedByUid', 'endedAtMs', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().status == 'active' &&
+                           request.auth.uid == existing().callerUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['callerMuted', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().status == 'active' &&
+                           request.auth.uid == existing().calleeUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['calleeMuted', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if false;
+
+      match /frames/{frameId} {
+        allow get: if isSignedIn() &&
+                      isValidId(callId) &&
+                      isValidId(frameId) &&
+                      request.auth.uid in existing().participantUids;
+
+        allow list: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().participantUids &&
+                       request.query.limit <= 60;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         get(/databases/$(database)/documents/calls/$(callId)).data.status == 'active' &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().keys().hasAll(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().frameId == frameId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().seq is int &&
+                         incoming().seq >= 0 &&
+                         incoming().ciphertextB64 is string &&
+                         incoming().ciphertextB64.size() >= 1 &&
+                         incoming().ciphertextB64.size() <= 32000 &&
+                         incoming().nonceB64 is string &&
+                         incoming().nonceB64.size() >= 12 &&
+                         incoming().nonceB64.size() <= 64 &&
+                         incoming().senderPubKeyB64 is string &&
+                         incoming().senderPubKeyB64.size() >= 32 &&
+                         incoming().senderPubKeyB64.size() <= 128 &&
+                         incoming().createdAtMs is int &&
+                         incoming().createdAtMs >= 0 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         request.auth.uid in existing().participantUids;
+      }
+    }
   }
 }

@@ -6,9 +6,11 @@ import com.example.model.ChatConversationRecord
 import com.example.model.ChatRequestRecord
 import com.example.model.ChiefAdminConfig
 import com.example.model.CustomEmojiRecord
+import com.example.model.DecryptedCallFrame
 import com.example.model.EncryptedChatMessageRecord
 import com.example.model.MessageReportRecord
 import com.example.model.PublicProfile
+import com.example.model.VoiceCallRecord
 import com.example.rust.AziNativeCore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -379,7 +381,7 @@ class ChatRepository(
                                     "mediaB64" to o.optString("mediaB64", ""),
                                     "mediaMimeType" to o.optString("mediaMimeType", ""),
                                     "mediaDurationMs" to o.optLong("mediaDurationMs", 0L),
-                                    "decrypted" to o.optBoolean("decrypted", false),
+                                    "decrypted" to (o.isNull("decryptError") || o.optString("decryptError", "").isEmpty()),
                                     "createdAtMs" to o.optLong("createdAtMs", 0L),
                                     "reactions" to reactionsMap
                                 )
@@ -444,6 +446,8 @@ class ChatRepository(
             val nowMs = System.currentTimeMillis()
             val chatRef = db.collection("chats").document(chatId)
 
+            val ourPub = getOwnPublicKey(myUid)
+                ?: AziNativeCore.derivePublicKey(ourPriv).orEmpty()
             val batch = db.batch()
             batch.set(
                 msgRef,
@@ -453,7 +457,7 @@ class ChatRepository(
                     "kind" to kind,
                     "ciphertextB64" to sealed.getString("ciphertextB64"),
                     "nonceB64" to sealed.getString("nonceB64"),
-                    "senderPubKeyB64" to sealed.getString("senderPubKeyB64"),
+                    "senderPubKeyB64" to sealed.optString("senderPubKeyB64").ifBlank { ourPub },
                     "mediaDurationMs" to mediaDurationMs.coerceIn(0L, 120_000L),
                     "reactions" to emptyMap<String, String>(),
                     "createdAtMs" to nowMs,
@@ -772,6 +776,338 @@ class ChatRepository(
             status = getString("status") ?: "pending",
             rejectionReason = getString("rejectionReason") ?: "",
             createdAtMs = getTimestamp("createdAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    // === Friend-to-Friend E2EE Voice Calls ===
+
+    fun observeMyCalls(uid: String): Flow<List<VoiceCallRecord>> = flow {
+        requireSignedInUser()
+        val query = db.collection("calls")
+            .whereArrayContains("participantUids", uid)
+            .limit(20)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            VoiceCallRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }.sortedByDescending { it.updatedAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun startVoiceCall(
+        myProfile: PublicProfile,
+        peerUid: String,
+        peerDisplayName: String,
+        peerNickname: String?,
+        explicitChatId: String? = null
+    ): Result<VoiceCallRecord> {
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == myProfile.uid)
+            if (peerUid == myProfile.uid) {
+                return Result.failure(IllegalArgumentException("Нельзя позвонить самому себе."))
+            }
+            val chatId = explicitChatId?.takeIf { it.isNotBlank() }
+                ?: AziNativeCore.canonicalChatId(myProfile.uid, peerUid)
+            val chatSnap = db.collection("chats").document(chatId).get().await()
+            if (!chatSnap.exists()) {
+                return Result.failure(IllegalStateException("Звонить можно только друзьям после принятия заявки в чат."))
+            }
+            ensureChatKeysPublished(myProfile.uid)
+            val peerPub = getPeerPublicKey(peerUid)
+            if (peerPub.isNullOrBlank()) {
+                return Result.failure(IllegalStateException("Друг ещё не открыл раздел «Чат» и не активировал E2EE-ключ."))
+            }
+
+            val callRef = db.collection("calls").document()
+            val callId = callRef.id
+            val participants = listOf(myProfile.uid, peerUid).sorted()
+            val safeMyName = myProfile.displayName.trim().ifBlank { "Слушатель" }.take(64)
+            val safePeerName = peerDisplayName.trim().ifBlank { "Друг" }.take(64)
+            val payload = hashMapOf<String, Any?>(
+                "callId" to callId,
+                "chatId" to chatId,
+                "callerUid" to myProfile.uid,
+                "calleeUid" to peerUid,
+                "participantUids" to participants,
+                "callerDisplayName" to safeMyName,
+                "calleeDisplayName" to safePeerName,
+                "callerNickname" to myProfile.primaryNickname?.takeIf { it.isNotBlank() }?.take(32),
+                "calleeNickname" to peerNickname?.takeIf { it.isNotBlank() }?.take(32),
+                "callKind" to "voice",
+                "status" to "ringing",
+                "callerMuted" to false,
+                "calleeMuted" to false,
+                "startedAtMs" to 0L,
+                "endedAtMs" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            callRef.set(payload).await()
+            Result.success(
+                VoiceCallRecord(
+                    id = callId,
+                    callId = callId,
+                    chatId = chatId,
+                    callerUid = myProfile.uid,
+                    calleeUid = peerUid,
+                    participantUids = participants,
+                    callerDisplayName = safeMyName,
+                    calleeDisplayName = safePeerName,
+                    callerNickname = myProfile.primaryNickname.orEmpty(),
+                    calleeNickname = peerNickname.orEmpty(),
+                    callKind = "voice",
+                    status = "ringing"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "calls")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun answerVoiceCall(uid: String, callId: String): Result<Unit> {
+        val ref = db.collection("calls").document(callId)
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == uid)
+            ensureChatKeysPublished(uid)
+            ref.update(
+                mapOf(
+                    "status" to "active",
+                    "startedAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun declineVoiceCall(uid: String, callId: String): Result<Unit> {
+        val ref = db.collection("calls").document(callId)
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == uid)
+            ref.update(
+                mapOf(
+                    "status" to "declined",
+                    "endedByUid" to uid,
+                    "endedAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun endVoiceCall(uid: String, callId: String): Result<Unit> {
+        val ref = db.collection("calls").document(callId)
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == uid)
+            ref.update(
+                mapOf(
+                    "status" to "ended",
+                    "endedByUid" to uid,
+                    "endedAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setCallMute(uid: String, call: VoiceCallRecord, muted: Boolean): Result<Unit> {
+        val ref = db.collection("calls").document(call.callId.ifBlank { call.id })
+        return try {
+            val user = requireSignedInUser()
+            check(user.uid == uid)
+            val field = if (call.callerUid == uid) "callerMuted" else "calleeMuted"
+            ref.update(
+                mapOf(
+                    field to muted,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendEncryptedCallFrame(
+        myUid: String,
+        peerUid: String,
+        call: VoiceCallRecord,
+        seq: Long,
+        muLawBytes: ByteArray
+    ): Result<Unit> {
+        return try {
+            val callId = call.callId.ifBlank { call.id }
+            val ourPriv = vault.loadPrivateKey(myUid) ?: return Result.failure(IllegalStateException("E2EE key missing"))
+            val ourPub = getOwnPublicKey(myUid) ?: AziNativeCore.derivePublicKey(ourPriv).orEmpty()
+            val peerPub = getPeerPublicKey(peerUid) ?: return Result.failure(IllegalStateException("Peer key missing"))
+            val callContext = "${call.chatId}_call_$callId"
+            val muLawB64 = Base64.encodeToString(muLawBytes, Base64.NO_WRAP)
+
+            val sealed = withContext(Dispatchers.Default) {
+                AziNativeCore.sealChatMessage(
+                    ourPrivB64 = ourPriv,
+                    peerPubB64 = peerPub,
+                    chatId = callContext,
+                    kind = "voice",
+                    text = seq.toString(),
+                    mediaB64 = muLawB64,
+                    mediaMimeType = "audio/mulaw",
+                    mediaDurationMs = 240L
+                )
+            }
+            if (!sealed.optBoolean("ok", false)) {
+                error(sealed.optString("error", "Voice frame encryption error"))
+            }
+
+            val framesCol = db.collection("calls").document(callId).collection("frames")
+            val frameRef = framesCol.document()
+            val participants = call.participantUids.ifEmpty { listOf(myUid, peerUid).sorted() }
+            frameRef.set(
+                mapOf(
+                    "frameId" to frameRef.id,
+                    "senderUid" to myUid,
+                    "participantUids" to participants,
+                    "seq" to seq,
+                    "ciphertextB64" to sealed.getString("ciphertextB64"),
+                    "nonceB64" to sealed.getString("nonceB64"),
+                    "senderPubKeyB64" to sealed.optString("senderPubKeyB64").ifBlank { ourPub },
+                    "createdAtMs" to System.currentTimeMillis(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeIncomingCallFrames(
+        myUid: String,
+        peerUid: String,
+        call: VoiceCallRecord
+    ): Flow<List<DecryptedCallFrame>> = flow {
+        requireSignedInUser()
+        val callId = call.callId.ifBlank { call.id }
+        val ourPriv = vault.loadPrivateKey(myUid) ?: run {
+            ensureChatKeysPublished(myUid)
+            vault.loadPrivateKey(myUid)
+        } ?: return@flow
+        val fallbackPeerPub = getPeerPublicKey(peerUid).orEmpty()
+        val callContext = "${call.chatId}_call_$callId"
+        val query = db.collection("calls").document(callId).collection("frames")
+            .whereArrayContains("participantUids", myUid)
+            .limit(40)
+
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    val peerPub = getPeerPublicKey(peerUid) ?: fallbackPeerPub
+                    val arr = JSONArray()
+                    val remoteDocs = ArrayList<Pair<String, Long>>()
+                    for (doc in snap.documents) {
+                        val senderUid = doc.getString("senderUid") ?: continue
+                        if (senderUid == myUid) continue
+                        val frameId = doc.getString("frameId") ?: doc.id
+                        val seq = doc.getLong("seq") ?: 0L
+                        val ct = doc.getString("ciphertextB64") ?: continue
+                        val nonce = doc.getString("nonceB64") ?: continue
+                        val sPub = doc.getString("senderPubKeyB64") ?: peerPub
+                        val createdAtMs = doc.getLong("createdAtMs") ?: 0L
+                        remoteDocs.add(doc.id to seq)
+                        arr.put(
+                            JSONObject().apply {
+                                put("messageId", frameId)
+                                put("senderUid", senderUid)
+                                put("kind", "voice")
+                                put("ciphertextB64", ct)
+                                put("nonceB64", nonce)
+                                put("senderPubKeyB64", sPub)
+                                put("mediaDurationMs", 240L)
+                                put("createdAtMs", createdAtMs)
+                            }
+                        )
+                    }
+                    if (arr.length() == 0) return@map emptyList()
+
+                    withContext(Dispatchers.Default) {
+                        val opened = AziNativeCore.openChatMessagesBatch(
+                            myUid = myUid,
+                            ourPrivB64 = ourPriv,
+                            peerPubB64 = peerPub,
+                            chatId = callContext,
+                            messagesJson = arr.toString()
+                        )
+                        val seqByFrameId = remoteDocs.toMap()
+                        val frames = ArrayList<DecryptedCallFrame>(opened.length())
+                        for (i in 0 until opened.length()) {
+                            val o = opened.getJSONObject(i)
+                            val err = if (o.isNull("decryptError")) "" else o.optString("decryptError", "")
+                            if (err.isNotEmpty()) continue
+                            val b64 = o.optString("mediaB64", "")
+                            if (b64.isBlank()) continue
+                            val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                            val fid = o.optString("messageId", "")
+                            val seqVal = o.optString("text", "").toLongOrNull() ?: seqByFrameId[fid] ?: 0L
+                            frames.add(
+                                DecryptedCallFrame(
+                                    frameId = fid,
+                                    senderUid = o.optString("senderUid", peerUid),
+                                    seq = seqVal,
+                                    muLawBytes = decoded,
+                                    createdAtMs = o.optLong("createdAtMs", 0L)
+                                )
+                            )
+                        }
+                        for ((docId, _) in remoteDocs) {
+                            db.collection("calls").document(callId).collection("frames").document(docId).delete()
+                        }
+                        frames.sortedBy { it.seq }
+                    }
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(emptyList())
+                }
         )
     }
 }

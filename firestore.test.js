@@ -632,3 +632,190 @@ test("Custom animated emojis require Chief Admin approval before others can see 
   // Now Bob sees approved emoji!
   await assertSucceeds(bobDb.collection("customEmojis").doc("em_1").get());
 });
+
+test("Friend-only E2EE voice calls enforce accepted chat, state machine, terminal locking, and frame rules", async () => {
+  const adminDb = adminContext(true).firestore();
+  const aliceDb = userContext(ALICE_UID).firestore();
+  const bobDb = userContext(BOB_UID).firestore();
+  const charlieDb = userContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await assertFails(unauthDb.collection("calls").doc("call_1").get());
+
+  // Seed Alice & Bob profiles + accepted chat thread, while Charlie has NO chat with Alice
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(baseProfilePayload(ALICE_UID, "Alice"))
+  );
+  await assertSucceeds(
+    bobDb.collection("publicProfiles").doc(BOB_UID).set(baseProfilePayload(BOB_UID, "Bob"))
+  );
+  await assertSucceeds(
+    charlieDb.collection("publicProfiles").doc(CHARLIE_UID).set(baseProfilePayload(CHARLIE_UID, "Charlie"))
+  );
+
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const reqId = `${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("chatRequests").doc(reqId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      fromDisplayName: "Alice",
+      toDisplayName: "Bob",
+      chatId,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  const acceptBatch = bobDb.batch();
+  acceptBatch.set(bobDb.collection("chats").doc(chatId), {
+    chatId,
+    participantUids: [ALICE_UID, BOB_UID],
+    acceptedRequestId: reqId,
+    lastMessageAtMs: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  acceptBatch.update(bobDb.collection("chatRequests").doc(reqId), {
+    status: "accepted",
+    updatedAt: now,
+  });
+  await assertSucceeds(acceptBatch.commit());
+
+  // Non-friend call (Alice -> Charlie) MUST fail
+  await assertFails(
+    aliceDb.collection("calls").doc("call_stranger").set({
+      callId: "call_stranger",
+      chatId,
+      callerUid: ALICE_UID,
+      calleeUid: CHARLIE_UID,
+      participantUids: [ALICE_UID, CHARLIE_UID],
+      callerDisplayName: "Alice",
+      calleeDisplayName: "Charlie",
+      callKind: "voice",
+      status: "ringing",
+      callerMuted: false,
+      calleeMuted: false,
+      startedAtMs: 0,
+      endedAtMs: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid friend call (Alice -> Bob) succeeds
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      callId: "call_1",
+      chatId,
+      callerUid: ALICE_UID,
+      calleeUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      callerDisplayName: "Alice",
+      calleeDisplayName: "Bob",
+      callKind: "voice",
+      status: "ringing",
+      callerMuted: false,
+      calleeMuted: false,
+      startedAtMs: 0,
+      endedAtMs: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Outsiders & Chief Admin CANNOT read private call
+  await assertFails(charlieDb.collection("calls").doc("call_1").get());
+  await assertFails(adminDb.collection("calls").doc("call_1").get());
+
+  // Unfiltered list fails, participant-filtered list with limit succeeds
+  await assertFails(aliceDb.collection("calls").limit(10).get());
+  await assertSucceeds(
+    bobDb.collection("calls").where("participantUids", "array-contains", BOB_UID).limit(10).get()
+  );
+
+  // Frames blocked while still ringing
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").collection("frames").doc("f_0").set({
+      frameId: "f_0",
+      senderUid: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      seq: 0,
+      ciphertextB64: "ZmFrZV9hdWRpbw==",
+      nonceB64: "MTIzNDU2Nzg5MDEy",
+      senderPubKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      createdAtMs: Date.now(),
+      createdAt: now,
+    })
+  );
+
+  // Caller cannot force-accept own call; callee Bob can accept
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "active",
+      startedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "active",
+      startedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Encrypted frame succeeds while active, participant-scoped list & delete succeed
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").collection("frames").doc("f_1").set({
+      frameId: "f_1",
+      senderUid: ALICE_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      seq: 1,
+      ciphertextB64: "ZmFrZV9hdWRpbw==",
+      nonceB64: "MTIzNDU2Nzg5MDEy",
+      senderPubKeyB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      createdAtMs: Date.now(),
+      createdAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(charlieDb.collection("calls").doc("call_1").collection("frames").doc("f_1").get());
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").collection("frames")
+      .where("participantUids", "array-contains", BOB_UID)
+      .limit(20)
+      .get()
+  );
+  await assertSucceeds(bobDb.collection("calls").doc("call_1").collection("frames").doc("f_1").delete());
+
+  // Caller toggles own mute, cannot toggle callee's mute
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      callerMuted: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").update({
+      calleeMuted: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob ends call -> terminal state locked!
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "ended",
+      endedByUid: BOB_UID,
+      endedAtMs: Date.now(),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("calls").doc("call_1").update({
+      callerMuted: false,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

@@ -203,4 +203,46 @@ void main() {
     expect(lyrics.lines.first.words.length, 2);
     expect(lyrics.lines.first.words.last.text, 'world');
   });
+
+  test('AziPlayerState parses active and incoming E2EE voice calls', () {
+    final state = AziPlayerState.fromMap({
+      'authMode': 'google',
+      'currentUid': 'u_1',
+      'callMuted': true,
+      'callSpeaker': true,
+      'callFingerprint': '112233-445566-778899',
+      'callDurationSec': 42,
+      'activeCall': {
+        'callId': 'call_123',
+        'chatId': 'chat_1',
+        'callerUid': 'u_1',
+        'calleeUid': 'u_2',
+        'peerUid': 'u_2',
+        'peerDisplayName': 'Alex',
+        'peerNickname': 'alex',
+        'status': 'active',
+        'isCaller': true,
+      },
+      'incomingCall': {
+        'callId': 'call_999',
+        'chatId': 'chat_2',
+        'callerUid': 'u_3',
+        'calleeUid': 'u_1',
+        'peerUid': 'u_3',
+        'peerDisplayName': 'Maria',
+        'status': 'ringing',
+        'isCaller': false,
+      },
+    });
+
+    expect(state.callMuted, isTrue);
+    expect(state.callSpeaker, isTrue);
+    expect(state.callFingerprint, '112233-445566-778899');
+    expect(state.callDurationSec, 42);
+    expect(state.activeCall?.callId, 'call_123');
+    expect(state.activeCall?.isActive, isTrue);
+    expect(state.activeCall?.peerNickname, 'alex');
+    expect(state.incomingCall?.callId, 'call_999');
+    expect(state.incomingCall?.isRinging, isTrue);
+  });
 }

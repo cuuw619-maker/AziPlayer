@@ -28,6 +28,7 @@ import com.example.data.ArtworkPalette
 import com.example.data.AuthenticatedPrefsStore
 import com.example.data.ChatAudioPlayer
 import com.example.data.ChatRepository
+import com.example.data.FriendCallManager
 import com.example.data.LocalAudioRepository
 import com.example.data.LocalGuestPrefsStore
 import com.example.data.PrefsStore
@@ -51,6 +52,7 @@ import com.example.model.ProfileMediaPayload
 import com.example.model.PublicProfile
 import com.example.model.ShortNicknameAccessRequest
 import com.example.model.UserPrefs
+import com.example.model.VoiceCallRecord
 import com.example.player.PlaybackController
 import com.example.player.PlaybackSnapshot
 import com.example.rust.AziNativeCore
@@ -95,6 +97,7 @@ class AziFlutterBridge(
     private val syncLrcClient = SyncLrcClient()
     private val voiceRecorder = VoiceNoteRecorder(appContext)
     private val chatAudioPlayer = ChatAudioPlayer(appContext)
+    private val friendCallManager = FriendCallManager(appContext)
     private val videoBannerManager = VideoBannerTextureManager(appContext, textureRegistry)
     private val credentialManager = CredentialManager.create(activity)
     private val auth: FirebaseAuth? = getFirebaseAuthOrNull(appContext)
@@ -151,6 +154,9 @@ class AziFlutterBridge(
     private var adminEmojisJob: Job? = null
     private var adminReportsJob: Job? = null
     private var voiceTimerJob: Job? = null
+    private var myCallsJob: Job? = null
+    private var callFramesJob: Job? = null
+    private var callTimerJob: Job? = null
 
     private var allTracks: List<AudioTrack> = emptyList()
     private var trackByKey: Map<String, AudioTrack> = emptyMap()
@@ -186,6 +192,8 @@ class AziFlutterBridge(
     private var pendingEmojiTitle: String? = null
     private var pendingChatVideoContext: Pair<String, String>? = null // (chatId, peerUid)
     private var pendingRecordPermissionResult: MethodChannel.Result? = null
+    private var pendingRecordAudioAction: String = "voice" // voice | start_call | accept_call
+    private var pendingCallArgs: Triple<String, String, String>? = null
     private var isProcessingMedia: Boolean = false
     private var lastUnlockedBadgeId: String? = null
     private var unlockedBadgeNonce: Long = 0L
@@ -209,8 +217,17 @@ class AziFlutterBridge(
     private var recordingElapsedMs: Long = 0L
     private var playingVoiceMessageId: String? = null
     private var voicePlaybackPosMs: Int = 0
-    private var voicePlaybackDurMs: Int = 0
+    private var voicePlaybackDurMs: Int = 0L.toInt()
     private var isVoicePlaying: Boolean = false
+
+    // Friend-to-friend E2EE voice call state
+    private var activeCallRecord: VoiceCallRecord? = null
+    private var incomingCallRecord: VoiceCallRecord? = null
+    private var activeCallAudioRunningId: String? = null
+    private var callMuted: Boolean = false
+    private var callSpeaker: Boolean = false
+    private var callFingerprint: String = ""
+    private var callDurationSec: Int = 0
 
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -389,6 +406,8 @@ class AziFlutterBridge(
         adminEmojisJob?.cancel()
         adminReportsJob?.cancel()
         voiceTimerJob?.cancel()
+        myCallsJob?.cancel()
+        stopCallEngine()
         voiceRecorder.cancelRecording()
         chatAudioPlayer.stop()
         chatIncomingJob = null
@@ -400,6 +419,7 @@ class AziFlutterBridge(
         adminEmojisJob = null
         adminReportsJob = null
         voiceTimerJob = null
+        myCallsJob = null
         chatKeysReady = false
         incomingChatRequests = emptyList()
         outgoingChatRequests = emptyList()
@@ -416,6 +436,12 @@ class AziFlutterBridge(
         recordingElapsedMs = 0L
         playingVoiceMessageId = null
         isVoicePlaying = false
+        activeCallRecord = null
+        incomingCallRecord = null
+        callMuted = false
+        callSpeaker = false
+        callFingerprint = ""
+        callDurationSec = 0
     }
 
     private fun attachPrefsStore(store: PrefsStore, email: String?) {
@@ -652,6 +678,64 @@ class AziFlutterBridge(
                 }
             }
         }
+
+        myCallsJob?.cancel()
+        myCallsJob = scope.launch {
+            cRepo.observeMyCalls(user.uid).collect { calls ->
+                val nowMs = System.currentTimeMillis()
+                val liveActive = calls.firstOrNull { it.status == "active" }
+                val liveOutgoing = calls.firstOrNull {
+                    it.status == "ringing" &&
+                        it.callerUid == user.uid &&
+                        (nowMs - (it.createdAt?.toDate()?.time ?: nowMs)) < 120_000L
+                }
+                val liveIncoming = calls.firstOrNull {
+                    it.status == "ringing" &&
+                        it.calleeUid == user.uid &&
+                        (nowMs - (it.createdAt?.toDate()?.time ?: nowMs)) < 120_000L
+                }
+
+                val currentTarget = liveActive ?: liveOutgoing
+                activeCallRecord = currentTarget
+                incomingCallRecord = if (liveActive == null) liveIncoming else null
+
+                val trackPeerUid = (currentTarget ?: liveIncoming)?.let { c ->
+                    if (c.callerUid == user.uid) c.calleeUid else c.callerUid
+                }
+                if (!trackPeerUid.isNullOrBlank()) {
+                    if (pRepo != null && !peerProfileCache.containsKey(trackPeerUid)) {
+                        launch {
+                            pRepo.getPublicProfileWithMedia(trackPeerUid).getOrNull()?.let { triple ->
+                                triple.first?.let { peerProfileCache[trackPeerUid] = it }
+                                triple.third?.let { mediaMemoryCache.put(trackPeerUid, it) }
+                            }
+                            emitState()
+                        }
+                    }
+                    if (callFingerprint.isBlank()) {
+                        launch {
+                            callFingerprint = cRepo.computeSafetyFingerprint(user.uid, trackPeerUid)
+                            emitState()
+                        }
+                    }
+                } else {
+                    callFingerprint = ""
+                }
+
+                if (liveActive != null) {
+                    val cId = liveActive.callId.ifBlank { liveActive.id }
+                    val myServerMuted = if (liveActive.callerUid == user.uid) liveActive.callerMuted else liveActive.calleeMuted
+                    callMuted = myServerMuted
+                    friendCallManager.setMuted(myServerMuted)
+                    if (activeCallAudioRunningId != cId) {
+                        startCallAudioPipeline(user.uid, liveActive)
+                    }
+                } else {
+                    stopCallEngine()
+                }
+                emitState()
+            }
+        }
     }
 
     private fun maybeRestoreInitialQueue() {
@@ -714,12 +798,38 @@ class AziFlutterBridge(
 
     fun onRecordAudioPermissionResult(granted: Boolean) {
         val cb = pendingRecordPermissionResult
+        val action = pendingRecordAudioAction
+        val args = pendingCallArgs
         pendingRecordPermissionResult = null
+        pendingRecordAudioAction = "voice"
+        pendingCallArgs = null
         if (!granted) {
-            cb?.success(mapOf("status" to "denied", "message" to "Нужен доступ к микрофону для записи голосовых сообщений."))
+            val msg = if (action == "voice") {
+                "Нужен доступ к микрофону для записи голосовых сообщений."
+            } else {
+                "Нужен доступ к микрофону для звонков друзьям."
+            }
+            cb?.success(mapOf("status" to "denied", "message" to msg))
             return
         }
-        startVoiceRecorderNow(cb)
+        when (action) {
+            "start_call" -> {
+                if (args != null) {
+                    launchStartFriendCall(args.first, args.second, args.third, cb)
+                } else {
+                    cb?.success(mapOf("status" to "error", "message" to "Параметры звонка утеряны."))
+                }
+            }
+            "accept_call" -> {
+                val callId = args?.third.orEmpty()
+                if (callId.isNotBlank()) {
+                    launchAcceptIncomingCall(callId, cb)
+                } else {
+                    cb?.success(mapOf("status" to "error", "message" to "Звонок не найден."))
+                }
+            }
+            else -> startVoiceRecorderNow(cb)
+        }
     }
 
     private fun startVoiceRecorderNow(cb: MethodChannel.Result?) {
@@ -1548,6 +1658,8 @@ class AziFlutterBridge(
             }
             "startVoiceRecording" -> {
                 if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingRecordAudioAction = "voice"
+                    pendingCallArgs = null
                     pendingRecordPermissionResult = result
                     ActivityCompat.requestPermissions(
                         activity,
@@ -1762,6 +1874,115 @@ class AziFlutterBridge(
                             result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка обработки жалобы")))
                         }
                 }
+            }
+            // === Friend-to-Friend E2EE Voice Calls ===
+            "startFriendCall" -> {
+                val peerUid = call.argument<String>("peerUid") ?: ""
+                val peerDisplayName = call.argument<String>("peerDisplayName") ?: "Друг"
+                val chatId = call.argument<String>("chatId") ?: ""
+                if (currentUid == null || myProfile == null || peerUid.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Нужен авторизованный профиль."))
+                    return
+                }
+                if (activeCallRecord != null) {
+                    result.success(mapOf("status" to "error", "message" to "Уже идёт активный звонок."))
+                    return
+                }
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingRecordAudioAction = "start_call"
+                    pendingCallArgs = Triple(peerUid, peerDisplayName, chatId)
+                    pendingRecordPermissionResult = result
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQ_RECORD_AUDIO_PERMISSION
+                    )
+                    return
+                }
+                launchStartFriendCall(peerUid, peerDisplayName, chatId, result)
+            }
+            "acceptIncomingCall" -> {
+                val callId = call.argument<String>("callId")
+                    ?: incomingCallRecord?.let { it.callId.ifBlank { it.id } }
+                    ?: ""
+                if (currentUid == null || callId.isBlank()) {
+                    result.success(mapOf("status" to "error", "message" to "Входящий звонок не найден."))
+                    return
+                }
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingRecordAudioAction = "accept_call"
+                    pendingCallArgs = Triple("", "", callId)
+                    pendingRecordPermissionResult = result
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQ_RECORD_AUDIO_PERMISSION
+                    )
+                    return
+                }
+                launchAcceptIncomingCall(callId, result)
+            }
+            "declineIncomingCall" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val callId = call.argument<String>("callId")
+                    ?: incomingCallRecord?.let { it.callId.ifBlank { it.id } }
+                    ?: ""
+                if (uid == null || cRepo == null || callId.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                scope.launch {
+                    cRepo.declineVoiceCall(uid, callId)
+                    if (incomingCallRecord?.let { it.callId.ifBlank { it.id } } == callId) {
+                        incomingCallRecord = null
+                        emitState()
+                    }
+                    result.success(true)
+                }
+            }
+            "endActiveCall" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val callId = call.argument<String>("callId")
+                    ?: activeCallRecord?.let { it.callId.ifBlank { it.id } }
+                    ?: incomingCallRecord?.let { it.callId.ifBlank { it.id } }
+                    ?: ""
+                stopCallEngine()
+                if (uid == null || cRepo == null || callId.isBlank()) {
+                    activeCallRecord = null
+                    incomingCallRecord = null
+                    emitState()
+                    result.success(true)
+                    return
+                }
+                scope.launch {
+                    cRepo.endVoiceCall(uid, callId)
+                    activeCallRecord = null
+                    incomingCallRecord = null
+                    emitState()
+                    result.success(true)
+                }
+            }
+            "toggleCallMute" -> {
+                val uid = currentUid
+                val cRepo = chatRepo
+                val next = !callMuted
+                callMuted = next
+                friendCallManager.setMuted(next)
+                emitState()
+                val rec = activeCallRecord
+                if (uid != null && cRepo != null && rec != null && rec.status == "active") {
+                    scope.launch { cRepo.setCallMute(uid, rec, next) }
+                }
+                result.success(next)
+            }
+            "toggleCallSpeaker" -> {
+                val next = !callSpeaker
+                callSpeaker = next
+                friendCallManager.setSpeakerOn(next)
+                emitState()
+                result.success(next)
             }
             // === Player & Library ===
             "requestAudioPermission" -> {
@@ -2061,6 +2282,12 @@ class AziFlutterBridge(
             "voicePlaybackPosMs" to voicePlaybackPosMs,
             "voicePlaybackDurMs" to voicePlaybackDurMs,
             "isVoicePlaying" to isVoicePlaying,
+            "activeCall" to activeCallRecord?.let { buildCallBridgeMap(it) },
+            "incomingCall" to incomingCallRecord?.let { buildCallBridgeMap(it) },
+            "callMuted" to callMuted,
+            "callSpeaker" to callSpeaker,
+            "callFingerprint" to callFingerprint,
+            "callDurationSec" to callDurationSec,
             "badgeCatalog" to BadgeCatalog.PRESETS.map { entry ->
                 mapOf(
                     "badgeId" to entry.badgeId,
@@ -2094,12 +2321,155 @@ class AziFlutterBridge(
         )
     }
 
+    private fun buildCallBridgeMap(call: VoiceCallRecord): Map<String, Any?> {
+        val uid = currentUid.orEmpty()
+        val peerUid = if (call.callerUid == uid) call.calleeUid else call.callerUid
+        val peerProf = peerProfileCache[peerUid]
+        val peerMedia = mediaMemoryCache.get(peerUid)
+        return call.toBridgeMap(
+            myUid = uid,
+            peerProfile = peerProf,
+            peerAvatarBytes = peerMedia?.avatarBytes,
+            fingerprint = callFingerprint
+        )
+    }
+
+    private fun launchStartFriendCall(
+        peerUid: String,
+        peerDisplayName: String,
+        chatId: String,
+        result: MethodChannel.Result?
+    ) {
+        val cRepo = chatRepo
+        val me = myProfile
+        if (cRepo == null || me == null) {
+            result?.success(mapOf("status" to "error", "message" to "Профиль ещё не загружен."))
+            return
+        }
+        scope.launch {
+            val peerProf = peerProfileCache[peerUid]
+                ?: profileRepo?.getPublicProfileWithMedia(peerUid)?.getOrNull()?.also { triple ->
+                    triple.first?.let { peerProfileCache[peerUid] = it }
+                    triple.third?.let { mediaMemoryCache.put(peerUid, it) }
+                }?.first
+            val resolvedName = peerProf?.displayName ?: peerDisplayName
+            val resolvedNick = peerProf?.primaryNickname
+            cRepo.startVoiceCall(
+                myProfile = me,
+                peerUid = peerUid,
+                peerDisplayName = resolvedName,
+                peerNickname = resolvedNick,
+                explicitChatId = chatId.takeIf { it.isNotBlank() }
+            ).onSuccess { created ->
+                activeCallRecord = created
+                callMuted = false
+                callDurationSec = 0
+                callFingerprint = cRepo.computeSafetyFingerprint(me.uid, peerUid)
+                emitState()
+                result?.success(mapOf("status" to "success", "callId" to created.callId))
+            }.onFailure { err ->
+                result?.success(
+                    mapOf(
+                        "status" to "error",
+                        "message" to (err.localizedMessage ?: "Не удалось начать звонок.")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun launchAcceptIncomingCall(callId: String, result: MethodChannel.Result?) {
+        val uid = currentUid
+        val cRepo = chatRepo
+        if (uid == null || cRepo == null) {
+            result?.success(mapOf("status" to "error", "message" to "Требуется вход через Google."))
+            return
+        }
+        scope.launch {
+            cRepo.answerVoiceCall(uid, callId)
+                .onSuccess {
+                    emitState()
+                    result?.success(mapOf("status" to "success", "callId" to callId))
+                }
+                .onFailure { err ->
+                    result?.success(
+                        mapOf(
+                            "status" to "error",
+                            "message" to (err.localizedMessage ?: "Не удалось принять звонок.")
+                        )
+                    )
+                }
+        }
+    }
+
+    private fun startCallAudioPipeline(myUid: String, call: VoiceCallRecord) {
+        val cRepo = chatRepo ?: return
+        val callId = call.callId.ifBlank { call.id }
+        val peerUid = if (call.callerUid == myUid) call.calleeUid else call.callerUid
+        stopCallEngine()
+        activeCallAudioRunningId = callId
+
+        // Auto-pause music playback while voice call is active
+        if (currentPlayback.isPlaying) {
+            playbackController.togglePlayPause()
+        }
+        chatAudioPlayer.stop()
+
+        val startedAt = if (call.startedAtMs > 0L) call.startedAtMs else System.currentTimeMillis()
+        callDurationSec = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
+        callTimerJob = scope.launch {
+            while (isActive && activeCallAudioRunningId == callId) {
+                callDurationSec = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
+                emitState()
+                delay(1000L)
+            }
+        }
+
+        val ok = friendCallManager.start(
+            callId = callId,
+            initialMuted = callMuted,
+            initialSpeaker = callSpeaker
+        ) { seq, muLawBytes ->
+            val current = activeCallRecord ?: return@start
+            cRepo.sendEncryptedCallFrame(
+                myUid = myUid,
+                peerUid = peerUid,
+                call = current,
+                seq = seq,
+                muLawBytes = muLawBytes
+            )
+        }
+        if (!ok) {
+            Log.w("AziBridge", "FriendCallManager failed to initialize audio streams")
+        }
+
+        callFramesJob = scope.launch {
+            cRepo.observeIncomingCallFrames(myUid, peerUid, call).collect { frames ->
+                for (frame in frames) {
+                    friendCallManager.enqueueRemoteMuLawFrame(frame.seq, frame.muLawBytes)
+                }
+            }
+        }
+    }
+
+    private fun stopCallEngine() {
+        activeCallAudioRunningId = null
+        callFramesJob?.cancel()
+        callFramesJob = null
+        callTimerJob?.cancel()
+        callTimerJob = null
+        friendCallManager.stop()
+        callDurationSec = 0
+    }
+
     fun release() {
         runCatching { appContext.contentResolver.unregisterContentObserver(volumeObserver) }
         videoBannerManager.releaseAll()
+        stopCallEngine()
         chatAudioPlayer.stop()
         voiceRecorder.cancelRecording()
         voiceTimerJob?.cancel()
+        myCallsJob?.cancel()
         autoSignInJob?.cancel()
         sessionInitJob?.cancel()
         authJob?.cancel()

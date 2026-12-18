@@ -308,6 +308,75 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reportId", "chatId", "messageId", "reporterUid", "reportedUid", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "VoiceCall": {
+      "title": "VoiceCall",
+      "description": "Participant-only 1-on-1 friend voice call signaling and mute state (requires accepted /chats/{chatId}).",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "callerUid": { "type": "string" },
+        "calleeUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callerDisplayName": { "type": "string" },
+        "calleeDisplayName": { "type": "string" },
+        "callerNickname": { "type": "string" },
+        "calleeNickname": { "type": "string" },
+        "callKind": { "type": "string", "enum": ["voice"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "declined", "ended", "missed"] },
+        "callerMuted": { "type": "boolean" },
+        "calleeMuted": { "type": "boolean" },
+        "endedByUid": { "type": "string" },
+        "startedAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "callId",
+        "chatId",
+        "callerUid",
+        "calleeUid",
+        "participantUids",
+        "callerDisplayName",
+        "calleeDisplayName",
+        "callKind",
+        "status",
+        "callerMuted",
+        "calleeMuted",
+        "startedAtMs",
+        "endedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceCallFrame": {
+      "title": "VoiceCallFrame",
+      "description": "Ephemeral E2EE AES-256-GCM encrypted mu-law voice frame inside an active friend call.",
+      "type": "object",
+      "properties": {
+        "frameId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "seq": { "type": "integer" },
+        "ciphertextB64": { "type": "string" },
+        "nonceB64": { "type": "string" },
+        "senderPubKeyB64": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "frameId",
+        "senderUid",
+        "participantUids",
+        "seq",
+        "ciphertextB64",
+        "nonceB64",
+        "senderPubKeyB64",
+        "createdAtMs",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -366,6 +435,14 @@
     "/messageReports/{reportId}": {
       "schema": { "$ref": "#/entities/MessageReport" },
       "description": "Message abuse reports reviewed by chief admin."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/VoiceCall" },
+      "description": "1-on-1 E2EE friend voice calls (strictly participant-only)."
+    },
+    "/calls/{callId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/VoiceCallFrame" },
+      "description": "Ephemeral encrypted voice frames inside an active call."
     }
   }
 }

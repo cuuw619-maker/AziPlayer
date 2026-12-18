@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/call_screen.dart';
 import '../screens/chat_tab.dart';
 import '../screens/profile_tab.dart';
 import '../widgets/azi_logo.dart';
@@ -136,6 +137,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final currentTrack = state.currentTrack;
     final chatBadgeCount = state.incomingChatRequests.length;
     final adminBadgeCount = state.isChiefAdmin ? state.totalAdminPendingCount : 0;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
+    final hasCallBanner = state.incomingCall != null || state.activeCall != null;
 
     return Scaffold(
       body: SafeArea(
@@ -145,6 +148,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
             constraints: const BoxConstraints(maxWidth: 640),
             child: Column(
               children: [
+                if (hasCallBanner)
+                  _CallStatusBanner(
+                    bridge: widget.bridge,
+                    state: state,
+                    onOpenCallScreen: () {
+                      final call = state.activeCall ?? state.incomingCall;
+                      Navigator.of(context).push(
+                        AziSlidePageRoute<void>(
+                          builder: (_) => CallScreen(
+                            bridge: widget.bridge,
+                            initialPeerName: call?.peerDisplayName,
+                            initialPeerNickname: call?.peerNickname,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 Expanded(
                   child: _SmoothTabDeck(
                     activeIndex: _tabIndex,
@@ -168,7 +188,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 AnimatedSize(
                   duration: const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
-                  child: currentTrack == null
+                  child: (currentTrack == null || keyboardOpen)
                       ? const SizedBox.shrink()
                       : _MiniPlayerBar(
                           barKey: _miniPlayerKey,
@@ -241,7 +261,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-/// Preserves scroll position & child state across tabs while providing smooth fade + micro-slide transitions.
+/// Preserves scroll position & child state across tabs while guaranteeing only one opaque tab paints at a time.
 class _SmoothTabDeck extends StatelessWidget {
   const _SmoothTabDeck({
     required this.activeIndex,
@@ -253,28 +273,162 @@ class _SmoothTabDeck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: List.generate(children.length, (i) {
-        final active = i == activeIndex;
-        return IgnorePointer(
-          ignoring: !active,
-          child: TickerMode(
-            enabled: active,
-            child: AnimatedOpacity(
-              opacity: active ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: AnimatedSlide(
-                offset: active ? Offset.zero : const Offset(0.0, 0.015),
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                child: children[i],
+    final surfaceColor = Theme.of(context).colorScheme.surface;
+    return ColoredBox(
+      color: surfaceColor,
+      child: Stack(
+        fit: StackFit.expand,
+        children: List.generate(children.length, (i) {
+          final active = i == activeIndex;
+          return Offstage(
+            offstage: !active,
+            child: TickerMode(
+              enabled: active,
+              child: ColoredBox(
+                color: surfaceColor,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.0, end: active ? 1.0 : 0.0),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: children[i],
+                  builder: (context, t, child) {
+                    return Opacity(
+                      opacity: t.clamp(0.0, 1.0),
+                      child: Transform.translate(
+                        offset: Offset(0, (1.0 - t) * 8.0),
+                        child: child,
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+class _CallStatusBanner extends StatelessWidget {
+  const _CallStatusBanner({
+    required this.bridge,
+    required this.state,
+    required this.onOpenCallScreen,
+  });
+
+  final AziBridgeController bridge;
+  final AziPlayerState state;
+  final VoidCallback onOpenCallScreen;
+
+  String _formatSecs(int secs) {
+    final m = secs ~/ 60;
+    final s = secs % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final incoming = state.incomingCall;
+    final active = state.activeCall;
+
+    final isRingingIncoming =
+        incoming != null && (active == null || active.status != 'active');
+    final call = isRingingIncoming ? incoming : active;
+    if (call == null) return const SizedBox.shrink();
+
+    final subtitle = isRingingIncoming
+        ? 'Входящий звонок (E2EE)'
+        : active?.status == 'active'
+            ? 'Звонок · ${_formatSecs(state.callDurationSec)}'
+            : 'Вызов друга...';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Material(
+        color: isRingingIncoming
+            ? scheme.primaryContainer
+            : scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpenCallScreen,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  isRingingIncoming
+                      ? Icons.ring_volume_rounded
+                      : Icons.call_rounded,
+                  color: isRingingIncoming
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSecondaryContainer,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        call.peerDisplayName.isNotEmpty
+                            ? call.peerDisplayName
+                            : 'Друг',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleSmall?.copyWith(
+                          color: isRingingIncoming
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSecondaryContainer,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: isRingingIncoming
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isRingingIncoming) ...[
+                  IconButton(
+                    tooltip: 'Отклонить',
+                    onPressed: () =>
+                        bridge.declineIncomingCall(callId: incoming.callId),
+                    icon: Icon(Icons.call_end_rounded, color: scheme.error),
+                  ),
+                  IconButton(
+                    tooltip: 'Принять',
+                    onPressed: () async {
+                      final (_, err) = await bridge.acceptIncomingCall(
+                        callId: incoming.callId,
+                      );
+                      if (err == null) {
+                        onOpenCallScreen();
+                      }
+                    },
+                    icon: Icon(Icons.call_rounded, color: scheme.primary),
+                  ),
+                ] else ...[
+                  IconButton(
+                    tooltip: 'Завершить звонок',
+                    onPressed: () => bridge.endActiveCall(callId: call.callId),
+                    icon: Icon(Icons.call_end_rounded, color: scheme.error),
+                  ),
+                ],
+              ],
+            ),
           ),
-        );
-      }),
+        ),
+      ),
     );
   }
 }

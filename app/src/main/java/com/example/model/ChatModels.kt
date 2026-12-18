@@ -122,3 +122,72 @@ data class MessageReportRecord(
         "createdAtMs" to (createdAt?.toDate()?.time ?: 0L)
     )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class VoiceCallRecord(
+    @DocumentId val id: String = "",
+    val callId: String = "",
+    val chatId: String = "",
+    val callerUid: String = "",
+    val calleeUid: String = "",
+    val participantUids: List<String> = emptyList(),
+    val callerDisplayName: String = "",
+    val calleeDisplayName: String = "",
+    val callerNickname: String = "",
+    val calleeNickname: String = "",
+    val callKind: String = "voice",
+    val status: String = "ringing", // ringing | active | declined | ended | missed
+    val callerMuted: Boolean = false,
+    val calleeMuted: Boolean = false,
+    val endedByUid: String? = null,
+    val startedAtMs: Long = 0L,
+    val endedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toBridgeMap(
+        myUid: String,
+        peerProfile: PublicProfile? = null,
+        peerAvatarBytes: ByteArray? = null,
+        fingerprint: String = ""
+    ): Map<String, Any?> {
+        val amCaller = callerUid == myUid
+        val peerUid = if (amCaller) calleeUid else callerUid
+        val fallbackName = if (amCaller) calleeDisplayName else callerDisplayName
+        val fallbackNick = if (amCaller) calleeNickname else callerNickname
+        return mapOf(
+            "callId" to callId.ifBlank { id },
+            "chatId" to chatId,
+            "callerUid" to callerUid,
+            "calleeUid" to calleeUid,
+            "peerUid" to peerUid,
+            "peerDisplayName" to (peerProfile?.displayName?.takeIf { it.isNotBlank() } ?: fallbackName.ifBlank { "Друг" }),
+            "peerNickname" to (peerProfile?.primaryNickname ?: fallbackNick.ifBlank { null }),
+            "peerVerified" to (peerProfile?.let { it.verified || it.isAdmin } == true),
+            "peerIsAdmin" to (peerProfile?.isAdmin == true),
+            "peerAvatarBytes" to peerAvatarBytes,
+            "isCaller" to amCaller,
+            "callKind" to callKind,
+            "status" to status,
+            "callerMuted" to callerMuted,
+            "calleeMuted" to calleeMuted,
+            "myMuted" to (if (amCaller) callerMuted else calleeMuted),
+            "peerMuted" to (if (amCaller) calleeMuted else callerMuted),
+            "endedByUid" to endedByUid,
+            "startedAtMs" to startedAtMs,
+            "endedAtMs" to endedAtMs,
+            "createdAtMs" to (createdAt?.toDate()?.time ?: 0L),
+            "fingerprint" to fingerprint
+        )
+    }
+}
+
+data class DecryptedCallFrame(
+    val frameId: String,
+    val senderUid: String,
+    val seq: Long,
+    val muLawBytes: ByteArray,
+    val createdAtMs: Long
+)
+

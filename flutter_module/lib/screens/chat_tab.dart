@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/call_screen.dart';
 import '../screens/chat_room_screen.dart';
 import '../widgets/azi_logo.dart';
 import '../widgets/azi_svg_icons.dart';
@@ -577,7 +578,37 @@ class _ChatTabState extends State<ChatTab> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: const Icon(Icons.chevron_right_rounded),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Позвонить другу (E2EE)',
+                          icon: Icon(Icons.call_rounded, color: scheme.primary),
+                          onPressed: () async {
+                            final (_, err) = await widget.bridge.startFriendCall(
+                              peerUid: chat.peerUid,
+                              peerDisplayName: chat.peerDisplayName,
+                              chatId: chat.chatId,
+                            );
+                            if (!mounted) return;
+                            if (err != null) {
+                              setState(() => _feedback = err);
+                            } else {
+                              await Navigator.of(context).push(
+                                AziSlidePageRoute<void>(
+                                  builder: (_) => CallScreen(
+                                    bridge: widget.bridge,
+                                    initialPeerName: chat.peerDisplayName,
+                                    initialPeerNickname: chat.peerNickname,
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
                   ),
                 ),
               );

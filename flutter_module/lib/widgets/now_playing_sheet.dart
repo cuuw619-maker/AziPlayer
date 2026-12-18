@@ -373,7 +373,13 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context);
     final padding = MediaQuery.paddingOf(context);
-    final heroArtHeight = (screen.height * 0.48).clamp(270.0, 420.0);
+    final availableHeight =
+        math.max(360.0, screen.height - padding.top - padding.bottom);
+    final maxArtForControls = (availableHeight - 348.0).clamp(180.0, 420.0);
+    final heroArtHeight = math.min(
+      (screen.height * 0.44).clamp(200.0, 420.0),
+      maxArtForControls,
+    );
 
     final startBarRect = widget.initialBarRect ??
         Rect.fromLTWH(14, screen.height - 140, screen.width - 28, 66);
@@ -465,13 +471,24 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                             child: Padding(
                               padding: EdgeInsets.fromLTRB(
                                 24,
-                                heroArtHeight - 6,
+                                heroArtHeight + 4,
                                 24,
-                                padding.bottom + 14,
+                                padding.bottom + 12,
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
+                              child: LayoutBuilder(
+                                builder: (context, controlsBox) {
+                                  return SingleChildScrollView(
+                                    physics: const ClampingScrollPhysics(),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: controlsBox.maxHeight,
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
                                   GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: () =>
@@ -623,7 +640,7 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                                     ],
                                   ),
 
-                                  const Spacer(),
+                                  const SizedBox(height: 8),
 
                                   // Scrubber
                                   SliderTheme(
@@ -699,7 +716,7 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                                     ),
                                   ),
 
-                                  const Spacer(),
+                                  const SizedBox(height: 8),
 
                                   // Transport Controls
                                   Row(
@@ -744,7 +761,7 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                                     ],
                                   ),
 
-                                  const Spacer(),
+                                  const SizedBox(height: 8),
 
                                   // Volume row
                                   Row(
@@ -848,10 +865,14 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                                 ],
                               ),
                             ),
-                          ),
-                        ),
-                      ],
+                          );
+                        },
+                      ),
                     ),
+                  ),
+                ),
+              ],
+            ),
                   ),
                 ),
               ),
@@ -936,7 +957,7 @@ class _HeroExpandingPlayerHostState extends State<_HeroExpandingPlayerHost>
                                 key: ValueKey<String>(
                                   'lyrics_${track.trackKey}',
                                 ),
-                                topInset: padding.top + 54,
+                                topInset: padding.top + 64,
                                 topBg: topBg,
                                 accentColor: accentColor,
                                 loading: _loadingLyrics,

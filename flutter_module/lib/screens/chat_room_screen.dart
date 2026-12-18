@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import '../bridge/azi_bridge.dart';
+import '../screens/call_screen.dart';
 import '../widgets/azi_svg_icons.dart';
 
 class ChatRoomScreen extends StatefulWidget {
@@ -101,6 +102,29 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         setState(() => _errorText = msg);
       }
     }
+  }
+
+  Future<void> _startVoiceCall() async {
+    setState(() => _errorText = null);
+    final (_, err) = await widget.bridge.startFriendCall(
+      peerUid: widget.peerUid,
+      peerDisplayName: widget.peerDisplayName,
+      chatId: widget.chatId,
+    );
+    if (!mounted) return;
+    if (err != null) {
+      setState(() => _errorText = err);
+      return;
+    }
+    await Navigator.of(context).push(
+      AziSlidePageRoute<void>(
+        builder: (_) => CallScreen(
+          bridge: widget.bridge,
+          initialPeerName: widget.peerDisplayName,
+          initialPeerNickname: widget.peerNickname,
+        ),
+      ),
+    );
   }
 
   void _showSafetyNumberDialog(String fingerprint) {
@@ -387,6 +411,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
               ],
             ),
             actions: [
+              IconButton(
+                onPressed: _startVoiceCall,
+                tooltip: 'Позвонить другу (E2EE)',
+                icon: const Icon(Icons.call_rounded),
+              ),
               IconButton(
                 onPressed: () =>
                     _showSafetyNumberDialog(state.activeChatFingerprint),
