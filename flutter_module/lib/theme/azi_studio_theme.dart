@@ -1,6 +1,3 @@
-import 'dart:ui';
-
-import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
 /// Accent palettes for Dark Studio and Light Alabaster modes.
