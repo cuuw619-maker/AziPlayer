@@ -153,6 +153,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     bridge: widget.bridge,
                     state: state,
                     onOpenCallScreen: () {
+                      if (!mounted) return;
                       final call = state.activeCall ?? state.incomingCall;
                       Navigator.of(context).push(
                         AziSlidePageRoute<void>(
@@ -335,13 +336,13 @@ class _CallStatusBanner extends StatelessWidget {
     final active = state.activeCall;
 
     final isRingingIncoming =
-        incoming != null && (active == null || active.status != 'active');
+        incoming != null && (active == null || !active.isActive);
     final call = isRingingIncoming ? incoming : active;
     if (call == null) return const SizedBox.shrink();
 
     final subtitle = isRingingIncoming
         ? 'Входящий звонок (E2EE)'
-        : active?.status == 'active'
+        : active?.isActive == true
             ? 'Звонок · ${_formatSecs(state.callDurationSec)}'
             : 'Вызов друга...';
 

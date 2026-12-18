@@ -689,6 +689,11 @@ class VoiceCallItem {
   final int createdAtMs;
   final String fingerprint;
 
+  bool get isActive => status == 'active';
+  bool get isRinging => status == 'ringing';
+  bool get isEnded =>
+      status == 'ended' || status == 'declined' || status == 'missed';
+
   factory VoiceCallItem.fromMap(Map<Object?, Object?> map) {
     final rawAvatar = map['peerAvatarBytes'];
     return VoiceCallItem(

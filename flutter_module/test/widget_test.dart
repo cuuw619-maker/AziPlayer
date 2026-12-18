@@ -241,8 +241,24 @@ void main() {
     expect(state.callDurationSec, 42);
     expect(state.activeCall?.callId, 'call_123');
     expect(state.activeCall?.isActive, isTrue);
+    expect(state.activeCall?.isRinging, isFalse);
+    expect(state.activeCall?.isEnded, isFalse);
     expect(state.activeCall?.peerNickname, 'alex');
     expect(state.incomingCall?.callId, 'call_999');
     expect(state.incomingCall?.isRinging, isTrue);
+    expect(state.incomingCall?.isActive, isFalse);
+
+    final endedCall = VoiceCallItem.fromMap({
+      'callId': 'call_ended',
+      'chatId': 'chat_1',
+      'callerUid': 'u_1',
+      'calleeUid': 'u_2',
+      'peerUid': 'u_2',
+      'peerDisplayName': 'Alex',
+      'status': 'ended',
+    });
+    expect(endedCall.isEnded, isTrue);
+    expect(endedCall.isActive, isFalse);
+    expect(endedCall.isRinging, isFalse);
   });
 }

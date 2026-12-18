@@ -72,8 +72,8 @@ class _CallScreenState extends State<CallScreen>
         final peerNick = call?.peerNickname ?? widget.initialPeerNickname;
         final avatarBytes = call?.peerAvatarBytes;
         final isIncomingRinging =
-            call != null && !call.isCaller && call.status == 'ringing';
-        final isActive = call?.status == 'active';
+            call != null && !call.isCaller && call.isRinging;
+        final isActive = call?.isActive == true;
         final fingerprint = (call?.fingerprint.isNotEmpty == true)
             ? call!.fingerprint
             : state.callFingerprint;
