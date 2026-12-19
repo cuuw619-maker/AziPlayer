@@ -50,6 +50,8 @@ class PlaybackState {
     this.repeatMode = 0,
     this.hasActiveQueue = false,
     this.disqualifiedBySkip = false,
+    this.playbackSpeed = 1.0,
+    this.playbackPitch = 1.0,
   });
 
   final String? currentTrackKey;
@@ -60,6 +62,8 @@ class PlaybackState {
   final int repeatMode;
   final bool hasActiveQueue;
   final bool disqualifiedBySkip;
+  final double playbackSpeed;
+  final double playbackPitch;
 
   factory PlaybackState.fromMap(Map<Object?, Object?>? map) {
     if (map == null) return const PlaybackState();
@@ -72,8 +76,82 @@ class PlaybackState {
       repeatMode: (map['repeatMode'] as num?)?.toInt() ?? 0,
       hasActiveQueue: (map['hasActiveQueue'] as bool?) ?? false,
       disqualifiedBySkip: (map['disqualifiedBySkip'] as bool?) ?? false,
+      playbackSpeed:
+          ((map['playbackSpeed'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.0),
+      playbackPitch:
+          ((map['playbackPitch'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.0),
     );
   }
+}
+
+class TrackPlayStatModel {
+  const TrackPlayStatModel({
+    this.lastPlayedMs = 0,
+    this.playCount = 0,
+  });
+
+  final int lastPlayedMs;
+  final int playCount;
+
+  factory TrackPlayStatModel.fromMap(Map<Object?, Object?> map) {
+    return TrackPlayStatModel(
+      lastPlayedMs: (map['lastPlayedMs'] as num?)?.toInt() ?? 0,
+      playCount: (map['playCount'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AziEqPresetInfo {
+  const AziEqPresetInfo({
+    required this.id,
+    required this.label,
+    required this.bandsDb,
+    required this.bassBoost,
+  });
+
+  final String id;
+  final String label;
+  final List<double> bandsDb;
+  final int bassBoost;
+
+  static const List<AziEqPresetInfo> presets = <AziEqPresetInfo>[
+    AziEqPresetInfo(
+      id: 'flat',
+      label: 'Ровный',
+      bandsDb: <double>[0.0, 0.0, 0.0, 0.0, 0.0],
+      bassBoost: 0,
+    ),
+    AziEqPresetInfo(
+      id: 'bass',
+      label: 'Бас',
+      bandsDb: <double>[5.5, 3.0, 0.0, -0.5, 0.5],
+      bassBoost: 650,
+    ),
+    AziEqPresetInfo(
+      id: 'vocal',
+      label: 'Вокал',
+      bandsDb: <double>[-1.5, 1.0, 4.0, 3.0, 0.5],
+      bassBoost: 120,
+    ),
+    AziEqPresetInfo(
+      id: 'electronic',
+      label: 'Электро',
+      bandsDb: <double>[4.5, 2.0, -1.0, 2.5, 4.0],
+      bassBoost: 480,
+    ),
+    AziEqPresetInfo(
+      id: 'acoustic',
+      label: 'Акустика',
+      bandsDb: <double>[2.0, 1.5, 1.0, 2.5, 3.0],
+      bassBoost: 180,
+    ),
+    AziEqPresetInfo(
+      id: 'rock',
+      label: 'Рок',
+      bandsDb: <double>[4.0, 1.5, -1.0, 2.5, 3.5],
+      bassBoost: 350,
+    ),
+  ];
 }
 
 class BadgeDetail {
@@ -323,17 +401,20 @@ class LyricWord {
     required this.text,
     required this.startMs,
     required this.endMs,
+    this.spaceBefore = true,
   });
 
   final String text;
   final int startMs;
   final int endMs;
+  final bool spaceBefore;
 
   factory LyricWord.fromJson(Map<String, dynamic> map) {
     return LyricWord(
       text: (map['text'] as String?) ?? '',
       startMs: (map['startMs'] as num?)?.toInt() ?? 0,
       endMs: (map['endMs'] as num?)?.toInt() ?? 0,
+      spaceBefore: (map['spaceBefore'] as bool?) ?? true,
     );
   }
 }
@@ -386,6 +467,8 @@ class SyncLrcLyrics {
   factory SyncLrcLyrics.fromBridgeMap(Map<Object?, Object?> map) {
     final ok = (map['ok'] as bool?) ?? false;
     final parsedJson = (map['parsedJson'] as String?) ?? '';
+    final rawFallback = (map['rawLyrics'] as String?) ?? '';
+    final trackDurMs = (map['trackDurationMs'] as num?)?.toInt() ?? 0;
     String mode = 'plain';
     List<LyricLine> lines = const [];
     if (parsedJson.isNotEmpty) {
@@ -401,6 +484,14 @@ class SyncLrcLyrics {
         }
       } catch (_) {}
     }
+    if (lines.isEmpty && rawFallback.trim().isNotEmpty) {
+      final reparsed = SyncLrcLyrics.fromRawText(
+        rawFallback,
+        trackDurationMs: trackDurMs,
+      );
+      mode = reparsed.mode;
+      lines = reparsed.lines;
+    }
     return SyncLrcLyrics(
       ok: ok && lines.isNotEmpty,
       mode: mode,
@@ -409,6 +500,238 @@ class SyncLrcLyrics {
       sourceArtist: (map['sourceArtist'] as String?) ?? '',
       error: map['error'] as String?,
     );
+  }
+
+  /// Resilient multi-format Dart fallback parser (JSON word-level, SRT, WebVTT,
+  /// Enhanced/syllable LRC, standard LRC, and plain lyrics).
+  factory SyncLrcLyrics.fromRawText(
+    String rawText, {
+    int trackDurationMs = 0,
+  }) {
+    final clean = rawText
+        .replaceFirst('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+    if (clean.isEmpty) {
+      return const SyncLrcLyrics(
+        ok: false,
+        mode: 'plain',
+        lines: <LyricLine>[],
+      );
+    }
+
+    // 1. JSON word-level or line-level payload
+    if (clean.startsWith('{') || clean.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(clean);
+        final rawList = decoded is Map<String, dynamic>
+            ? (decoded['lines'] as List<dynamic>? ?? const [])
+            : (decoded is List<dynamic> ? decoded : const []);
+        final lines = rawList
+            .whereType<Map<String, dynamic>>()
+            .map(LyricLine.fromJson)
+            .where((l) => l.text.trim().isNotEmpty)
+            .toList(growable: false);
+        if (lines.isNotEmpty) {
+          final hasWords = lines.any((l) => l.words.isNotEmpty);
+          return SyncLrcLyrics(
+            ok: true,
+            mode: hasWords ? 'karaoke' : 'synced',
+            lines: lines,
+          );
+        }
+      } catch (_) {}
+    }
+
+    // 2. SRT / WebVTT cue blocks
+    if (clean.contains('-->')) {
+      final cues = _parseTimedCues(clean);
+      if (cues.isNotEmpty) {
+        return SyncLrcLyrics(ok: true, mode: 'synced', lines: cues);
+      }
+    }
+
+    // 3. LRC / Enhanced LRC (with [offset:], multi-timestamps, <...>/{...} syllables)
+    final offsetReg = RegExp(r'\[offset:\s*([+-]?\d+)\s*\]', caseSensitive: false);
+    final offsetMatch = offsetReg.firstMatch(clean);
+    final offsetMs = int.tryParse(offsetMatch?.group(1) ?? '0') ?? 0;
+    final tagReg = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
+    final syllableReg = RegExp(r'[<\{](\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?[>\}]');
+    final entries = <LyricLine>[];
+    var sawSyllables = false;
+
+    for (final rawLine in clean.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final matches = tagReg.allMatches(line).toList(growable: false);
+      if (matches.isEmpty) continue;
+      var body = line;
+      for (final m in matches.reversed) {
+        if (m.start == 0 || line.substring(0, m.start).trim().isEmpty) {
+          body = body.replaceRange(m.start, m.end, '');
+        }
+      }
+      body = body.trim();
+      if (body.isEmpty) continue;
+
+      final inlineSyllables = syllableReg.allMatches(body).toList(growable: false);
+      final lineWords = <LyricWord>[];
+      var plainText = body;
+      if (inlineSyllables.isNotEmpty) {
+        sawSyllables = true;
+        final sb = StringBuffer();
+        for (int i = 0; i < inlineSyllables.length; i++) {
+          final cur = inlineSyllables[i];
+          final startMs = _toMs(cur.group(1), cur.group(2), cur.group(3)) + offsetMs;
+          final nextStart = i + 1 < inlineSyllables.length
+              ? _toMs(
+                    inlineSyllables[i + 1].group(1),
+                    inlineSyllables[i + 1].group(2),
+                    inlineSyllables[i + 1].group(3),
+                  ) +
+                  offsetMs
+              : startMs + 600;
+          final sliceEnd =
+              i + 1 < inlineSyllables.length ? inlineSyllables[i + 1].start : body.length;
+          final rawToken = body.substring(cur.end, sliceEnd);
+          final spaceBefore = i > 0 && rawToken.startsWith(RegExp(r'\s'));
+          final tokenText = rawToken.trim();
+          if (tokenText.isEmpty) continue;
+          if (spaceBefore && sb.isNotEmpty) sb.write(' ');
+          sb.write(tokenText);
+          lineWords.add(
+            LyricWord(
+              text: tokenText,
+              startMs: startMs < 0 ? 0 : startMs,
+              endMs: nextStart <= startMs ? startMs + 350 : nextStart,
+              spaceBefore: i == 0 ? false : spaceBefore,
+            ),
+          );
+        }
+        plainText = sb.toString().trim();
+      }
+
+      for (final m in matches) {
+        if (m.start > 0 && line.substring(0, m.start).trim().isNotEmpty) continue;
+        final startMs = (_toMs(m.group(1), m.group(2), m.group(3)) + offsetMs)
+            .clamp(0, 1 << 30);
+        entries.add(
+          LyricLine(
+            startMs: startMs,
+            endMs: startMs + 3200,
+            text: plainText,
+            words: lineWords,
+          ),
+        );
+      }
+    }
+
+    if (entries.isNotEmpty) {
+      entries.sort((a, b) => a.startMs.compareTo(b.startMs));
+      final normalized = <LyricLine>[];
+      for (int i = 0; i < entries.length; i++) {
+        final cur = entries[i];
+        final nextStart = i + 1 < entries.length
+            ? entries[i + 1].startMs
+            : (trackDurationMs > cur.startMs ? trackDurationMs : cur.startMs + 4000);
+        final cappedEnd = (nextStart - cur.startMs) > 6800
+            ? cur.startMs + 4200
+            : nextStart.clamp(cur.startMs + 450, cur.startMs + 6800);
+        normalized.add(
+          LyricLine(
+            startMs: cur.startMs,
+            endMs: cappedEnd,
+            text: cur.text,
+            words: cur.words,
+          ),
+        );
+      }
+      return SyncLrcLyrics(
+        ok: true,
+        mode: sawSyllables ? 'karaoke' : 'synced',
+        lines: normalized,
+      );
+    }
+
+    // 4. Plain text fallback
+    final plainLines = clean
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && !RegExp(r'^\[[a-zA-Z]+:.*\]$').hasMatch(e))
+        .toList(growable: false);
+    if (plainLines.isEmpty) {
+      return const SyncLrcLyrics(
+        ok: false,
+        mode: 'plain',
+        lines: <LyricLine>[],
+      );
+    }
+    return SyncLrcLyrics(
+      ok: true,
+      mode: 'plain',
+      lines: plainLines
+          .map(
+            (text) => LyricLine(
+              startMs: 0,
+              endMs: 0,
+              text: text,
+              words: const <LyricWord>[],
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  static int _toMs(String? minStr, String? secStr, String? fracStr) {
+    final m = int.tryParse(minStr ?? '0') ?? 0;
+    final s = int.tryParse(secStr ?? '0') ?? 0;
+    var ms = 0;
+    if (fracStr != null && fracStr.isNotEmpty) {
+      final padded = fracStr.padRight(3, '0');
+      ms = int.tryParse(padded.substring(0, 3)) ?? 0;
+    }
+    return (m * 60 + s) * 1000 + ms;
+  }
+
+  static List<LyricLine> _parseTimedCues(String text) {
+    final arrowReg = RegExp(
+      r'(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})',
+    );
+    final lines = text.split('\n');
+    final out = <LyricLine>[];
+    var i = 0;
+    while (i < lines.length) {
+      final match = arrowReg.firstMatch(lines[i]);
+      if (match == null) {
+        i++;
+        continue;
+      }
+      final startMs = (int.tryParse(match.group(1) ?? '0') ?? 0) * 3600000 +
+          _toMs(match.group(2), match.group(3), match.group(4));
+      final endMs = (int.tryParse(match.group(5) ?? '0') ?? 0) * 3600000 +
+          _toMs(match.group(6), match.group(7), match.group(8));
+      i++;
+      final buf = <String>[];
+      while (i < lines.length && lines[i].trim().isNotEmpty) {
+        final cleaned = lines[i].replaceAll(RegExp(r'<[^>]+>'), '').trim();
+        if (cleaned.isNotEmpty) buf.add(cleaned);
+        i++;
+      }
+      final cueText = buf.join(' ').trim();
+      if (cueText.isNotEmpty) {
+        out.add(
+          LyricLine(
+            startMs: startMs,
+            endMs: endMs > startMs ? endMs : startMs + 3000,
+            text: cueText,
+            words: const <LyricWord>[],
+          ),
+        );
+      }
+    }
+    out.sort((a, b) => a.startMs.compareTo(b.startMs));
+    return out;
   }
 }
 
@@ -809,76 +1132,26 @@ class PluginItem {
   }
 
   static List<PluginItem> parseListJson(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return defaultTemplates;
+    if (raw == null || raw.trim().isEmpty) return const <PluginItem>[];
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List<Object?>) {
         final out = <PluginItem>[];
         for (final entry in decoded) {
           if (entry is Map<Object?, Object?>) {
-            out.add(PluginItem.fromJsonMap(entry));
+            final item = PluginItem.fromJsonMap(entry);
+            if (!item.builtIn) {
+              out.add(item);
+            }
           }
         }
-        if (out.isNotEmpty) return out;
+        return out;
       }
     } catch (_) {}
-    return defaultTemplates;
+    return const <PluginItem>[];
   }
 
-  static const List<PluginItem> defaultTemplates = <PluginItem>[
-    PluginItem(
-      id: 'studio_glow_warm',
-      name: 'Тёплый студийный свет',
-      version: '1.0.0',
-      author: 'Azi Studio',
-      category: 'shader',
-      enabled: true,
-      description:
-          'Мягко усиливает свечение обложки и сглаживает скорость движения GLSL-облаков.',
-      configJson:
-          '{"glowIntensity":0.82,"speedMultiplier":0.88,"warmthShift":0.16,"vignetteStrength":0.56,"saturationBoost":1.10}',
-      builtIn: true,
-    ),
-    PluginItem(
-      id: 'karaoke_offset_clean',
-      name: 'SyncLRC: чистый текст',
-      version: '1.0.0',
-      author: 'Azi Studio',
-      category: 'lyrics',
-      enabled: true,
-      description:
-          'Убирает служебные метки [Verse], (Official) и позволяет задать сдвиг тайминга караоке.',
-      configJson:
-          '{"timingOffsetMs":0,"stripBrackets":true,"stripParensTags":true,"fadeInactiveAlpha":0.34}',
-      builtIn: true,
-    ),
-    PluginItem(
-      id: 'bass_focus_eq',
-      name: 'Студийный бас-контур',
-      version: '1.0.0',
-      author: 'Azi Studio',
-      category: 'audio',
-      enabled: false,
-      description:
-          'Мягкий подъём низких частот (+2.5 дБ) и разборчивость вокала для наушников.',
-      configJson:
-          '{"bassGainDb":2.5,"midGainDb":0.6,"trebleGainDb":1.0,"preampDb":-0.5}',
-      builtIn: true,
-    ),
-    PluginItem(
-      id: 'short_tracks_filter',
-      name: 'Без коротких джинглов',
-      version: '1.0.0',
-      author: 'Azi Studio',
-      category: 'filter',
-      enabled: false,
-      description:
-          'Скрывает аудиофайлы короче 35 секунд (уведомления и голосовые заметки).',
-      configJson:
-          '{"minDurationSec":35,"maxDurationSec":0,"excludeKeywords":["ringtone","voice note","alarm"]}',
-      builtIn: true,
-    ),
-  ];
+  static const List<PluginItem> defaultTemplates = <PluginItem>[];
 }
 
 class ShaderPluginOverrides {
@@ -963,8 +1236,17 @@ class AziPlayerState {
     this.rustLoaded = false,
     this.safeModeEnabled = false,
     this.lastCrash,
-    this.plugins = PluginItem.defaultTemplates,
+    this.plugins = const <PluginItem>[],
     this.shaderOverrides = ShaderPluginOverrides.defaults,
+    this.shaderMode = 'auto',
+    this.eqEnabled = false,
+    this.eqPresetId = 'flat',
+    this.eqBandsDb = const <double>[0.0, 0.0, 0.0, 0.0, 0.0],
+    this.bassBoostStrength = 0,
+    this.audioFxSupported = true,
+    this.sleepTimerRemainingSec = 0,
+    this.sleepTimerEndOfTrack = false,
+    this.trackStats = const <String, TrackPlayStatModel>{},
     this.volume = 0.5,
     this.favoriteTrackKeys = const <String>{},
     this.tracks = const <AudioTrackItem>[],
@@ -1025,6 +1307,15 @@ class AziPlayerState {
   final AziCrashReport? lastCrash;
   final List<PluginItem> plugins;
   final ShaderPluginOverrides shaderOverrides;
+  final String shaderMode; // auto | wgsl | impeller | minimal
+  final bool eqEnabled;
+  final String eqPresetId;
+  final List<double> eqBandsDb;
+  final int bassBoostStrength;
+  final bool audioFxSupported;
+  final int sleepTimerRemainingSec;
+  final bool sleepTimerEndOfTrack;
+  final Map<String, TrackPlayStatModel> trackStats;
   final double volume;
   final Set<String> favoriteTrackKeys;
   final List<AudioTrackItem> tracks;
@@ -1180,6 +1471,27 @@ class AziPlayerState {
       shaderOverrides: ShaderPluginOverrides.fromJson(
         map['shaderOverridesJson'] as String?,
       ),
+      shaderMode: (map['shaderMode'] as String?) ?? 'auto',
+      eqEnabled: (map['eqEnabled'] as bool?) ?? false,
+      eqPresetId: (map['eqPresetId'] as String?) ?? 'flat',
+      eqBandsDb: ((map['eqBandsDb'] as List<Object?>?) ?? const <Object?>[])
+              .whereType<num>()
+              .map((n) => n.toDouble().clamp(-12.0, 12.0))
+              .toList(growable: false)
+              .length ==
+          5
+          ? (map['eqBandsDb'] as List<Object?>)
+              .whereType<num>()
+              .map((n) => n.toDouble().clamp(-12.0, 12.0))
+              .toList(growable: false)
+          : const <double>[0.0, 0.0, 0.0, 0.0, 0.0],
+      bassBoostStrength:
+          ((map['bassBoostStrength'] as num?)?.toInt() ?? 0).clamp(0, 1000),
+      audioFxSupported: (map['audioFxSupported'] as bool?) ?? true,
+      sleepTimerRemainingSec:
+          (map['sleepTimerRemainingSec'] as num?)?.toInt() ?? 0,
+      sleepTimerEndOfTrack: (map['sleepTimerEndOfTrack'] as bool?) ?? false,
+      trackStats: _parseTrackStats(map['trackStats']),
       volume: (map['volume'] as num?)?.toDouble() ?? 0.5,
       favoriteTrackKeys: favs,
       tracks: tracks,
@@ -1188,6 +1500,19 @@ class AziPlayerState {
         map['playback'] as Map<Object?, Object?>?,
       ),
     );
+  }
+
+  static Map<String, TrackPlayStatModel> _parseTrackStats(Object? raw) {
+    if (raw is! Map<Object?, Object?>) {
+      return const <String, TrackPlayStatModel>{};
+    }
+    final out = <String, TrackPlayStatModel>{};
+    raw.forEach((k, v) {
+      if (k is String && v is Map<Object?, Object?>) {
+        out[k] = TrackPlayStatModel.fromMap(v);
+      }
+    });
+    return out;
   }
 }
 
@@ -1233,7 +1558,15 @@ class AziBridgeController extends ChangeNotifier {
   final Set<String> _missingArtKeys = <String>{};
   final Map<String, Future<Uint8List?>> _artPending =
       <String, Future<Uint8List?>>{};
-  final Map<String, SyncLrcLyrics> _lyricsCache = <String, SyncLrcLyrics>{};
+  static const int _maxLyricsCacheEntries = 48;
+  static const int _lyricsMissCooldownMs = 60000;
+
+  final LinkedHashMap<String, SyncLrcLyrics> _lyricsCache =
+      LinkedHashMap<String, SyncLrcLyrics>();
+  final Map<String, Future<SyncLrcLyrics>> _lyricsInFlight =
+      <String, Future<SyncLrcLyrics>>{};
+  final Map<String, int> _lyricsMissAtMs = <String, int>{};
+  String? _lastPrefetchedTrackKey;
 
   /// Isolated high-frequency playback notifiers so position ticks never rebuild
   /// the entire app shell, library list, chat, plugins, or profile screens.
@@ -1259,7 +1592,9 @@ class AziBridgeController extends ChangeNotifier {
         prev.shuffleEnabled != next.shuffleEnabled ||
         prev.repeatMode != next.repeatMode ||
         prev.hasActiveQueue != next.hasActiveQueue ||
-        prev.disqualifiedBySkip != next.disqualifiedBySkip) {
+        prev.disqualifiedBySkip != next.disqualifiedBySkip ||
+        prev.playbackSpeed != next.playbackSpeed ||
+        prev.playbackPitch != next.playbackPitch) {
       playbackNotifier.value = next;
     }
     if (positionMsNotifier.value != next.positionMs) {
@@ -1312,6 +1647,17 @@ class AziBridgeController extends ChangeNotifier {
         prev.playback.repeatMode != next.playback.repeatMode ||
         prev.playback.hasActiveQueue != next.playback.hasActiveQueue ||
         prev.playback.disqualifiedBySkip != next.playback.disqualifiedBySkip ||
+        prev.playback.playbackSpeed != next.playback.playbackSpeed ||
+        prev.playback.playbackPitch != next.playback.playbackPitch ||
+        prev.shaderMode != next.shaderMode ||
+        prev.eqEnabled != next.eqEnabled ||
+        prev.eqPresetId != next.eqPresetId ||
+        prev.bassBoostStrength != next.bassBoostStrength ||
+        prev.audioFxSupported != next.audioFxSupported ||
+        prev.sleepTimerRemainingSec != next.sleepTimerRemainingSec ||
+        prev.sleepTimerEndOfTrack != next.sleepTimerEndOfTrack ||
+        !listEquals(prev.eqBandsDb, next.eqBandsDb) ||
+        prev.trackStats.length != next.trackStats.length ||
         prev.chatKeysReady != next.chatKeysReady ||
         prev.activeChatId != next.activeChatId ||
         prev.activeChatPeerUid != next.activeChatPeerUid ||
@@ -1424,6 +1770,7 @@ class AziBridgeController extends ChangeNotifier {
           lastNativeCrash: _state.lastCrash,
         );
         notifyListeners();
+        prefetchLyricsAround(_state.currentTrack);
       }
       // Never re-run Google Credential Manager check if user is already signed in
       if (!_state.isAuthenticated) {
@@ -1467,6 +1814,11 @@ class AziBridgeController extends ChangeNotifier {
       if (_state.isAuthenticated) {
         _authError = null;
         _authHint = null;
+      }
+      final activeTrack = _state.currentTrack;
+      if (activeTrack != null &&
+          activeTrack.trackKey != _lastPrefetchedTrackKey) {
+        prefetchLyricsAround(activeTrack);
       }
       notifyListeners();
     }
@@ -1854,10 +2206,43 @@ class AziBridgeController extends ChangeNotifier {
 
   Future<void> ackUnlockedBadge() => _invokeVoid('ackUnlockedBadge');
 
-  // === SyncLRC Lyrics ===
-  Future<SyncLrcLyrics> fetchTrackLyrics(AudioTrackItem track) async {
-    final cached = _lyricsCache[track.trackKey];
-    if (cached != null) return cached;
+  // === Lyrics Cache & Parallel Prefetch ===
+  SyncLrcLyrics? peekCachedLyrics(String trackKey) {
+    final hit = _lyricsCache.remove(trackKey);
+    if (hit != null) {
+      _lyricsCache[trackKey] = hit;
+    }
+    return hit;
+  }
+
+  void _storeLyricsCache(String trackKey, SyncLrcLyrics parsed) {
+    _lyricsCache.remove(trackKey);
+    _lyricsCache[trackKey] = parsed;
+    while (_lyricsCache.length > _maxLyricsCacheEntries) {
+      _lyricsCache.remove(_lyricsCache.keys.first);
+    }
+  }
+
+  /// Fetches lyrics for [track] using the LRU cache and in-flight deduplication
+  /// so concurrent prefetch and UI calls share one network request.
+  Future<SyncLrcLyrics> fetchTrackLyrics(AudioTrackItem track) {
+    final cached = peekCachedLyrics(track.trackKey);
+    if (cached != null) return Future<SyncLrcLyrics>.value(cached);
+
+    final pending = _lyricsInFlight[track.trackKey];
+    if (pending != null) return pending;
+
+    final future = _fetchTrackLyricsNetwork(track);
+    _lyricsInFlight[track.trackKey] = future;
+    future.whenComplete(() {
+      if (identical(_lyricsInFlight[track.trackKey], future)) {
+        _lyricsInFlight.remove(track.trackKey);
+      }
+    });
+    return future;
+  }
+
+  Future<SyncLrcLyrics> _fetchTrackLyricsNetwork(AudioTrackItem track) async {
     try {
       final res = await _commands.invokeMapMethod<Object?, Object?>(
         'fetchTrackLyrics',
@@ -1869,25 +2254,70 @@ class AziBridgeController extends ChangeNotifier {
         },
       );
       if (res == null) {
+        _lyricsMissAtMs[track.trackKey] = DateTime.now().millisecondsSinceEpoch;
         return const SyncLrcLyrics(
           ok: false,
           mode: 'plain',
           lines: [],
-          error: 'SyncLRC не вернул ответ.',
+          error: 'Текст пока недоступен.',
         );
       }
       final parsed = SyncLrcLyrics.fromBridgeMap(res);
       if (parsed.ok) {
-        _lyricsCache[track.trackKey] = parsed;
+        _lyricsMissAtMs.remove(track.trackKey);
+        _storeLyricsCache(track.trackKey, parsed);
+      } else {
+        _lyricsMissAtMs[track.trackKey] = DateTime.now().millisecondsSinceEpoch;
       }
       return parsed;
     } catch (e) {
+      _lyricsMissAtMs[track.trackKey] = DateTime.now().millisecondsSinceEpoch;
       return SyncLrcLyrics(
         ok: false,
         mode: 'plain',
         lines: const [],
         error: e.toString(),
       );
+    }
+  }
+
+  /// Concurrently preloads lyrics for the window [current - 1, current, +1, +2]
+  /// so skipping forward or backward shows lyrics instantaneously.
+  void prefetchLyricsAround(
+    AudioTrackItem? current, {
+    List<AudioTrackItem>? queue,
+  }) {
+    if (current == null) return;
+    _lastPrefetchedTrackKey = current.trackKey;
+
+    final list = (queue != null && queue.isNotEmpty) ? queue : _state.tracks;
+    final candidates = <AudioTrackItem>[current];
+
+    if (list.isNotEmpty) {
+      final idx = list.indexWhere((t) => t.trackKey == current.trackKey);
+      if (idx >= 0) {
+        for (final offset in const <int>[1, 2, -1]) {
+          final target = idx + offset;
+          if (target >= 0 && target < list.length) {
+            candidates.add(list[target]);
+          }
+        }
+      } else {
+        for (int i = 0; i < list.length && candidates.length < 3; i++) {
+          if (list[i].trackKey != current.trackKey) {
+            candidates.add(list[i]);
+          }
+        }
+      }
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final track in candidates) {
+      if (_lyricsCache.containsKey(track.trackKey)) continue;
+      if (_lyricsInFlight.containsKey(track.trackKey)) continue;
+      final missAt = _lyricsMissAtMs[track.trackKey];
+      if (missAt != null && nowMs - missAt < _lyricsMissCooldownMs) continue;
+      unawaited(fetchTrackLyrics(track));
     }
   }
 
@@ -2502,6 +2932,129 @@ class AziBridgeController extends ChangeNotifier {
         },
       );
     } catch (_) {}
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    final safe = speed.clamp(0.5, 2.0);
+    try {
+      await _commands.invokeMethod<void>(
+        'setPlaybackSpeed',
+        <String, Object?>{'speed': safe},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setPlaybackPitch(double pitch) async {
+    final safe = pitch.clamp(0.5, 2.0);
+    try {
+      await _commands.invokeMethod<void>(
+        'setPlaybackPitch',
+        <String, Object?>{'pitch': safe},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setEqEnabled(bool enabled) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setEqEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setEqPreset(String presetId) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setEqPreset',
+        <String, Object?>{'presetId': presetId},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setEqBand(int bandIndex, double gainDb) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setEqBand',
+        <String, Object?>{
+          'bandIndex': bandIndex,
+          'gainDb': gainDb.clamp(-12.0, 12.0),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setBassBoost(int strength) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setBassBoost',
+        <String, Object?>{'strength': strength.clamp(0, 1000)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setSleepTimer({int minutes = 0, bool endOfTrack = false}) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setSleepTimer',
+        <String, Object?>{
+          'minutes': minutes,
+          'endOfTrack': endOfTrack,
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> cancelSleepTimer() async {
+    await _invokeVoid('cancelSleepTimer');
+  }
+
+  Future<void> setShaderMode(String mode) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setShaderMode',
+        <String, Object?>{'mode': mode},
+      );
+    } catch (_) {}
+  }
+
+  Future<String> getWgslStatus() async {
+    try {
+      final res = await _commands.invokeMethod<String>('getWgslStatus');
+      if (res != null && res.isNotEmpty) return res;
+    } catch (_) {}
+    return '{"wgslLoaded":false,"mode":"impeller-fallback"}';
+  }
+
+  Future<Uint8List?> renderWgslGlowFrame({
+    required int width,
+    required int height,
+    required double timeSec,
+    required double energy,
+    required double intensity,
+    required bool isDark,
+    required int colorA,
+    required int colorB,
+    required int colorC,
+  }) async {
+    try {
+      return await _commands.invokeMethod<Uint8List>(
+        'renderWgslGlowFrame',
+        <String, Object?>{
+          'width': width,
+          'height': height,
+          'timeSec': timeSec,
+          'energy': energy,
+          'intensity': intensity,
+          'isDark': isDark,
+          'colorA': colorA,
+          'colorB': colorB,
+          'colorC': colorC,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _invokeVoid(String method) async {

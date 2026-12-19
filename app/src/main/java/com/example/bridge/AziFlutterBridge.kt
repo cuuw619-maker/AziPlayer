@@ -53,6 +53,8 @@ import com.example.model.PublicProfile
 import com.example.model.ShortNicknameAccessRequest
 import com.example.model.UserPrefs
 import com.example.model.VoiceCallRecord
+import com.example.player.AziAudioEffectsManager
+import com.example.player.AziPlaybackService
 import com.example.player.PlaybackController
 import com.example.player.PlaybackSnapshot
 import com.example.rust.AziNativeCore
@@ -98,6 +100,7 @@ class AziFlutterBridge(
     )
     private val audioRepository = LocalAudioRepository(appContext)
     private val playbackController = PlaybackController(appContext)
+    private val audioEffects = AziAudioEffectsManager(appContext)
     private val mediaProcessor = ProfileMediaProcessor(appContext)
     private val syncLrcClient = SyncLrcClient()
     private val voiceRecorder = VoiceNoteRecorder(appContext)
@@ -132,7 +135,7 @@ class AziFlutterBridge(
     private val missingArtKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val mediaMemoryCache = object : LruCache<String, ProfileMediaPayload>(24) {}
     private val peerProfileCache = ConcurrentHashMap<String, PublicProfile>()
-    private val lyricsMemoryCache = object : LruCache<String, SyncLrcFetchResult>(32) {}
+    private val lyricsMemoryCache = object : LruCache<String, SyncLrcFetchResult>(48) {}
 
     private var prefsStore: PrefsStore? = null
     private var prefsJob: Job? = null
@@ -162,6 +165,10 @@ class AziFlutterBridge(
     private var myCallsJob: Job? = null
     private var callFramesJob: Job? = null
     private var callTimerJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var sleepTimerEndMs: Long = 0L
+    private var sleepTimerEndOfTrack: Boolean = false
+    private var sleepTimerRemainingSec: Int = 0
 
     private var allTracks: List<AudioTrack> = emptyList()
     private var trackByKey: Map<String, AudioTrack> = emptyMap()
@@ -245,6 +252,20 @@ class AziFlutterBridge(
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
         AziNativeCore.setFavorites(currentPrefs.favoriteTrackKeys)
+        playbackController.onTrackStarted = { key ->
+            audioEffects.recordTrackStarted(key)
+            audioEffects.attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
+            emitState()
+        }
+        playbackController.onTrackTransitionForSleep = {
+            if (sleepTimerEndOfTrack) {
+                clearSleepTimerInternal(restoreVolume = true)
+                emitState()
+                true
+            } else {
+                false
+            }
+        }
         appContext.contentResolver.registerContentObserver(
             Settings.System.CONTENT_URI,
             true,
@@ -305,6 +326,9 @@ class AziFlutterBridge(
                 if (trackKey != null && (trackChanged || pausedAfterPlay)) {
                     lastSavedTrackKey = trackKey
                     prefsStore?.savePlaybackPosition(trackKey, snap.positionMs)
+                }
+                if (snap.isPlaying) {
+                    audioEffects.attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
                 }
                 lastWasPlaying = snap.isPlaying
                 currentPlayback = snap
@@ -2097,6 +2121,99 @@ class AziFlutterBridge(
                 emitState()
                 result.success(normalized)
             }
+            "setPlaybackSpeed" -> {
+                val speed = (call.argument<Number>("speed"))?.toFloat()?.coerceIn(0.5f, 2.0f) ?: 1.0f
+                playbackController.setPlaybackSpeed(speed)
+                emitState()
+                result.success(speed.toDouble())
+            }
+            "setPlaybackPitch" -> {
+                val pitch = (call.argument<Number>("pitch"))?.toFloat()?.coerceIn(0.5f, 2.0f) ?: 1.0f
+                playbackController.setPlaybackPitch(pitch)
+                emitState()
+                result.success(pitch.toDouble())
+            }
+            "setEqEnabled" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                audioEffects.setEqEnabled(enabled)
+                emitState()
+                result.success(audioEffects.eqEnabled)
+            }
+            "setEqPreset" -> {
+                val presetId = call.argument<String>("presetId") ?: "flat"
+                audioEffects.setPreset(presetId)
+                emitState()
+                result.success(audioEffects.eqPresetId)
+            }
+            "setEqBand" -> {
+                val bandIndex = (call.argument<Number>("bandIndex"))?.toInt() ?: -1
+                val gainDb = (call.argument<Number>("gainDb"))?.toDouble() ?: 0.0
+                audioEffects.setBand(bandIndex, gainDb)
+                emitState()
+                result.success(true)
+            }
+            "setBassBoost" -> {
+                val strength = (call.argument<Number>("strength"))?.toInt() ?: 0
+                audioEffects.setBassBoost(strength)
+                emitState()
+                result.success(audioEffects.bassBoostStrength)
+            }
+            "setSleepTimer" -> {
+                val minutes = (call.argument<Number>("minutes"))?.toInt() ?: 0
+                val endOfTrack = call.argument<Boolean>("endOfTrack") ?: false
+                if (endOfTrack) {
+                    clearSleepTimerInternal(restoreVolume = true)
+                    sleepTimerEndOfTrack = true
+                    emitState()
+                } else if (minutes > 0) {
+                    startSleepTimer(minutes)
+                } else {
+                    clearSleepTimerInternal(restoreVolume = true)
+                    emitState()
+                }
+                result.success(true)
+            }
+            "cancelSleepTimer" -> {
+                clearSleepTimerInternal(restoreVolume = true)
+                emitState()
+                result.success(true)
+            }
+            "setShaderMode" -> {
+                val mode = call.argument<String>("mode") ?: "auto"
+                audioEffects.setShaderMode(mode)
+                emitState()
+                result.success(audioEffects.shaderMode)
+            }
+            "getWgslStatus" -> {
+                result.success(AziNativeCore.getWgslStatusJson())
+            }
+            "renderWgslGlowFrame" -> {
+                val width = (call.argument<Number>("width"))?.toInt()?.coerceIn(8, 128) ?: 48
+                val height = (call.argument<Number>("height"))?.toInt()?.coerceIn(8, 160) ?: 80
+                val timeSec = (call.argument<Number>("timeSec"))?.toFloat() ?: 0f
+                val energy = (call.argument<Number>("energy"))?.toFloat() ?: 0.5f
+                val intensity = (call.argument<Number>("intensity"))?.toFloat() ?: 0.8f
+                val isDark = call.argument<Boolean>("isDark") ?: true
+                val colorA = (call.argument<Number>("colorA"))?.toLong() ?: 0xFF5A3D9AL
+                val colorB = (call.argument<Number>("colorB"))?.toLong() ?: 0xFF1F4E78L
+                val colorC = (call.argument<Number>("colorC"))?.toLong() ?: 0xFF9C3C66L
+                scope.launch {
+                    val bytes = withContext(Dispatchers.Default) {
+                        AziNativeCore.renderWgslGlowFrame(
+                            width = width,
+                            height = height,
+                            timeSec = timeSec,
+                            energy = energy,
+                            intensity = intensity,
+                            isDark = isDark,
+                            colorA = colorA,
+                            colorB = colorB,
+                            colorC = colorC
+                        )
+                    }
+                    result.success(bytes)
+                }
+            }
             "getAlbumArt" -> {
                 val trackKey = call.argument<String>("trackKey")
                 val artUri = call.argument<String>("albumArtUri")
@@ -2506,9 +2623,18 @@ class AziFlutterBridge(
             "rustLoaded" to AziNativeCore.isLoaded,
             "safeModeEnabled" to CrashShield.isSafeModeEnabled(),
             "lastCrash" to CrashShield.getLastCrashMap(),
-            "pluginsJson" to (AziNativeCore.listPluginsJson().takeIf { it.isNotBlank() && it != "[]" }
+            "pluginsJson" to (AziNativeCore.listPluginsJson().takeIf { it.isNotBlank() }
                 ?: CrashShield.loadPersistedPluginsJson()),
             "shaderOverridesJson" to AziNativeCore.getShaderOverridesJson(),
+            "shaderMode" to audioEffects.shaderMode,
+            "eqEnabled" to audioEffects.eqEnabled,
+            "eqPresetId" to audioEffects.eqPresetId,
+            "eqBandsDb" to audioEffects.eqBandsDb,
+            "bassBoostStrength" to audioEffects.bassBoostStrength,
+            "audioFxSupported" to audioEffects.audioFxSupported,
+            "sleepTimerRemainingSec" to sleepTimerRemainingSec,
+            "sleepTimerEndOfTrack" to sleepTimerEndOfTrack,
+            "trackStats" to audioEffects.trackStatsToBridgeMap(),
             "volume" to readNormalizedVolume(),
             "favoriteTrackKeys" to currentPrefs.favoriteTrackKeys,
             "tracks" to visibleTracks.map(::trackToMap),
@@ -2521,7 +2647,9 @@ class AziFlutterBridge(
                 "shuffleEnabled" to currentPlayback.shuffleEnabled,
                 "repeatMode" to currentPlayback.repeatMode,
                 "hasActiveQueue" to currentPlayback.hasActiveQueue,
-                "disqualifiedBySkip" to currentPlayback.disqualifiedBySkip
+                "disqualifiedBySkip" to currentPlayback.disqualifiedBySkip,
+                "playbackSpeed" to currentPlayback.playbackSpeed.toDouble(),
+                "playbackPitch" to currentPlayback.playbackPitch.toDouble()
             )
         )
     }
@@ -2667,8 +2795,47 @@ class AziFlutterBridge(
         callDurationSec = 0
     }
 
+    private fun startSleepTimer(minutes: Int) {
+        clearSleepTimerInternal(restoreVolume = true)
+        val totalSec = (minutes.coerceIn(1, 240)) * 60
+        sleepTimerEndMs = System.currentTimeMillis() + totalSec * 1000L
+        sleepTimerRemainingSec = totalSec
+        emitState()
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                val remMs = sleepTimerEndMs - System.currentTimeMillis()
+                val remSec = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                sleepTimerRemainingSec = remSec
+                if (remSec in 1..10) {
+                    playbackController.setFadeVolume(remSec / 10.0f)
+                }
+                emitState()
+                if (remSec <= 0) {
+                    playbackController.pausePlayback()
+                    clearSleepTimerInternal(restoreVolume = true)
+                    emitState()
+                    break
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun clearSleepTimerInternal(restoreVolume: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerEndMs = 0L
+        sleepTimerEndOfTrack = false
+        sleepTimerRemainingSec = 0
+        if (restoreVolume) {
+            playbackController.setFadeVolume(1.0f)
+        }
+    }
+
     fun release() {
         runCatching { appContext.contentResolver.unregisterContentObserver(volumeObserver) }
+        clearSleepTimerInternal(restoreVolume = false)
+        audioEffects.releaseEffects()
         videoBannerManager.releaseAll()
         stopCallEngine()
         chatAudioPlayer.stop()

@@ -10,10 +10,11 @@ use crate::messenger::{build_session_security_summary, canonical_chat_id, seal_c
 use crate::plugins::{
     self, AudioEqOverrides, PluginManifest, ShaderOverrides,
 };
+use crate::wgsl_glow;
 use crate::{build_shuffled_order, format_duration, next_index, prev_index};
 
 pub fn core_version() -> String {
-    "azi_core 0.3.0 (frb v2 + crash_shield + plugins)".to_string()
+    "azi_core 0.4.0 (frb v2 + wgsl + synclrc-multi + plugins)".to_string()
 }
 
 pub fn frb_format_duration(ms: i64) -> String {
@@ -209,4 +210,40 @@ pub fn frb_get_crash_logs_json() -> String {
 
 pub fn frb_clear_crash_logs() {
     crash_shield::clear_crash_logs();
+}
+
+// --- WGSL Glow Shader API ---
+
+pub fn frb_wgsl_status_json() -> String {
+    crash_shield::guard_panic_or(
+        "rust.wgsl.status",
+        r#"{"wgslLoaded":false}"#.to_string(),
+        wgsl_glow::wgsl_backend_status_json,
+    )
+}
+
+pub fn frb_render_wgsl_glow_frame(
+    width: u32,
+    height: u32,
+    time_sec: f32,
+    energy: f32,
+    intensity: f32,
+    is_dark: bool,
+    color_a: i64,
+    color_b: i64,
+    color_c: i64,
+) -> Vec<u8> {
+    crash_shield::guard_panic_or("rust.wgsl.render", Vec::new(), || {
+        wgsl_glow::render_ambient_glow_rgba(wgsl_glow::WgslGlowParams {
+            width: width.clamp(8, 128) as usize,
+            height: height.clamp(8, 128) as usize,
+            time_sec,
+            energy,
+            intensity,
+            is_dark,
+            color_a: wgsl_glow::unpack_argb_rgb(color_a),
+            color_b: wgsl_glow::unpack_argb_rgb(color_b),
+            color_c: wgsl_glow::unpack_argb_rgb(color_c),
+        })
+    })
 }

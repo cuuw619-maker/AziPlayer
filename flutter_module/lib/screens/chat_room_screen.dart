@@ -501,14 +501,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 if (_safetyFingerprint != null)
                   Positioned.fill(
                     child: AziModalFrame(
-                      title: 'Сквозное шифрование (Rust)',
-                      subtitle: 'X25519 + HKDF-SHA256 + AES-256-GCM',
+                      title: 'Сквозное шифрование',
+                      subtitle: 'Код проверки безопасности',
                       onClose: () => setState(() => _safetyFingerprint = null),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            'Сообщения, голосовые и видео шифруются на устройстве через ядро Rust. Сервер и администратор не имеют доступа к переписке.',
+                            'Сообщения, голосовые и видео шифруются прямо на устройстве. Сервер и администратор не видят вашу переписку.',
                             style: type.body.copyWith(
                               color: colors.textSecondary,
                             ),
@@ -1139,7 +1139,7 @@ class _ChatVideoPlayerOverlayState extends State<_ChatVideoPlayerOverlay> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Расшифровано локально через Rust',
+                  'Защищённый чат',
                   style: AziStudioTheme.typeOf(context).caption,
                 ),
               ),

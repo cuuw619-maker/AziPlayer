@@ -22,6 +22,16 @@ enum AziStudioAccent {
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFFD5AB62),
   ),
+  amber(
+    id: 'amber',
+    label: 'Янтарь',
+    darkAccent: Color(0xFFFFA85C),
+    darkOnAccent: Color(0xFF1C0E03),
+    darkGlow: Color(0xFFC96818),
+    lightAccent: Color(0xFFC25E0C),
+    lightOnAccent: Color(0xFFFFFFFF),
+    lightGlow: Color(0xFFEC9B52),
+  ),
   crimson(
     id: 'crimson',
     label: 'Кармин',
@@ -31,6 +41,26 @@ enum AziStudioAccent {
     lightAccent: Color(0xFFD9263F),
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFFEB6E7F),
+  ),
+  fuchsia(
+    id: 'fuchsia',
+    label: 'Фуксия',
+    darkAccent: Color(0xFFF266C8),
+    darkOnAccent: Color(0xFF1D0417),
+    darkGlow: Color(0xFFB8308F),
+    lightAccent: Color(0xFFB3248B),
+    lightOnAccent: Color(0xFFFFFFFF),
+    lightGlow: Color(0xFFDE70C1),
+  ),
+  lavender(
+    id: 'lavender',
+    label: 'Лаванда',
+    darkAccent: Color(0xFFB294FF),
+    darkOnAccent: Color(0xFF120829),
+    darkGlow: Color(0xFF7348C9),
+    lightAccent: Color(0xFF5E3BC2),
+    lightOnAccent: Color(0xFFFFFFFF),
+    lightGlow: Color(0xFF9C80E8),
   ),
   cobalt(
     id: 'cobalt',
@@ -42,6 +72,16 @@ enum AziStudioAccent {
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFF6697EA),
   ),
+  azure(
+    id: 'azure',
+    label: 'Лазурь',
+    darkAccent: Color(0xFF56D2F5),
+    darkOnAccent: Color(0xFF041A24),
+    darkGlow: Color(0xFF1C84AB),
+    lightAccent: Color(0xFF0F7494),
+    lightOnAccent: Color(0xFFFFFFFF),
+    lightGlow: Color(0xFF63BEE0),
+  ),
   emerald(
     id: 'emerald',
     label: 'Изумруд',
@@ -51,6 +91,16 @@ enum AziStudioAccent {
     lightAccent: Color(0xFF19754F),
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFF56B78B),
+  ),
+  mint(
+    id: 'mint',
+    label: 'Мята',
+    darkAccent: Color(0xFF6FF2DC),
+    darkOnAccent: Color(0xFF041F1A),
+    darkGlow: Color(0xFF239E8C),
+    lightAccent: Color(0xFF0D7A69),
+    lightOnAccent: Color(0xFFFFFFFF),
+    lightGlow: Color(0xFF62C7B7),
   );
 
   const AziStudioAccent({

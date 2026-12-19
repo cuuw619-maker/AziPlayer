@@ -154,7 +154,7 @@ class _CallScreenState extends State<CallScreen>
                                           child: Text(
                                             fingerprint.isNotEmpty
                                                 ? 'E2EE · $fingerprint'
-                                                : 'Rust E2EE',
+                                                : 'Защищено',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: type.caption.copyWith(

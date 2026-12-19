@@ -21,7 +21,18 @@ data class UserPrefs(
 ) {
     companion object {
         const val DEFAULT_ACCENT_PALETTE = "platinum"
-        val SUPPORTED_PALETTES = setOf("platinum", "champagne", "crimson", "cobalt", "emerald")
+        val SUPPORTED_PALETTES = setOf(
+            "platinum",
+            "champagne",
+            "amber",
+            "crimson",
+            "fuchsia",
+            "lavender",
+            "cobalt",
+            "azure",
+            "emerald",
+            "mint"
+        )
 
         fun normalizePalette(raw: String?): String {
             val clean = raw?.trim()?.lowercase().orEmpty()

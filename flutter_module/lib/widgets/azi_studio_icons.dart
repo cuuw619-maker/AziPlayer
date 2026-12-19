@@ -85,9 +85,15 @@ enum AziIconKind {
   at,
   shortText,
 
-  // Plugins & Theme
+  // Plugins, Sound & Theme
   settings,
+  settingsFilled,
   sliders,
+  equalizer,
+  timer,
+  speed,
+  history,
+  arrowBack,
   spark,
   sun,
   moon,
@@ -888,6 +894,36 @@ class _AziIconPainter extends CustomPainter {
         break;
 
       case AziIconKind.settings:
+        canvas.drawCircle(const Offset(12, 12), 3.1, stroke);
+        for (int i = 0; i < 8; i++) {
+          final a = i * math.pi / 4;
+          canvas.drawLine(
+            Offset(12 + math.cos(a) * 6.5, 12 + math.sin(a) * 6.5),
+            Offset(12 + math.cos(a) * 9.0, 12 + math.sin(a) * 9.0),
+            stroke..strokeWidth = s * (strokeWidth * 1.18 / 24.0),
+          );
+        }
+        stroke.strokeWidth = s * (strokeWidth / 24.0);
+        canvas.drawCircle(const Offset(12, 12), 6.2, stroke);
+        break;
+
+      case AziIconKind.settingsFilled:
+        for (int i = 0; i < 8; i++) {
+          final a = i * math.pi / 4;
+          canvas.drawLine(
+            Offset(12 + math.cos(a) * 6.0, 12 + math.sin(a) * 6.0),
+            Offset(12 + math.cos(a) * 9.2, 12 + math.sin(a) * 9.2),
+            stroke..strokeWidth = s * (3.1 / 24.0),
+          );
+        }
+        stroke.strokeWidth = s * (strokeWidth / 24.0);
+        final gearPath = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 6.8))
+          ..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 2.9));
+        canvas.drawPath(gearPath, fill);
+        break;
+
       case AziIconKind.sliders:
         canvas.drawLine(const Offset(4, 7), const Offset(20, 7), stroke);
         canvas.drawCircle(const Offset(9, 7), 2.1, fill);
@@ -895,6 +931,53 @@ class _AziIconPainter extends CustomPainter {
         canvas.drawCircle(const Offset(15.5, 12), 2.1, fill);
         canvas.drawLine(const Offset(4, 17), const Offset(20, 17), stroke);
         canvas.drawCircle(const Offset(10.5, 17), 2.1, fill);
+        break;
+
+      case AziIconKind.equalizer:
+        canvas.drawLine(const Offset(6, 19), const Offset(6, 10), stroke);
+        canvas.drawLine(const Offset(10, 19), const Offset(10, 5), stroke);
+        canvas.drawLine(const Offset(14, 19), const Offset(14, 12.5), stroke);
+        canvas.drawLine(const Offset(18, 19), const Offset(18, 7.5), stroke);
+        break;
+
+      case AziIconKind.timer:
+        canvas.drawCircle(const Offset(12, 13), 7.2, stroke);
+        canvas.drawLine(const Offset(9.5, 3.8), const Offset(14.5, 3.8), stroke);
+        canvas.drawLine(const Offset(12, 3.8), const Offset(12, 5.8), stroke);
+        canvas.drawLine(const Offset(12, 13), const Offset(12, 9.2), stroke);
+        canvas.drawLine(const Offset(12, 13), const Offset(15.2, 14.5), stroke);
+        break;
+
+      case AziIconKind.speed:
+        canvas.drawArc(
+          const Rect.fromLTWH(4, 5.5, 16, 16),
+          math.pi * 0.85,
+          math.pi * 1.3,
+          false,
+          stroke,
+        );
+        canvas.drawLine(const Offset(12, 14), const Offset(16.2, 9.2), stroke);
+        canvas.drawCircle(const Offset(12, 14), 1.6, fill);
+        break;
+
+      case AziIconKind.history:
+        canvas.drawArc(
+          const Rect.fromLTWH(4.5, 4.5, 15, 15),
+          -math.pi * 0.72,
+          math.pi * 1.68,
+          false,
+          stroke,
+        );
+        canvas.drawLine(const Offset(4.4, 5.4), const Offset(4.8, 9.8), stroke);
+        canvas.drawLine(const Offset(4.8, 9.8), const Offset(9.0, 9.0), stroke);
+        canvas.drawLine(const Offset(12, 8.2), const Offset(12, 12.4), stroke);
+        canvas.drawLine(const Offset(12, 12.4), const Offset(15.2, 14.2), stroke);
+        break;
+
+      case AziIconKind.arrowBack:
+        canvas.drawLine(const Offset(19, 12), const Offset(5, 12), stroke);
+        canvas.drawLine(const Offset(10.8, 6.2), const Offset(5, 12), stroke);
+        canvas.drawLine(const Offset(10.8, 17.8), const Offset(5, 12), stroke);
         break;
 
       case AziIconKind.spark:
@@ -963,5 +1046,119 @@ class _AziIconPainter extends CustomPainter {
     return oldDelegate.kind != kind ||
         oldDelegate.color != color ||
         oldDelegate.strokeWidth != strokeWidth;
+  }
+}
+
+enum AziIconMotion { bounce, spin, tilt, pulse }
+
+/// Animated wrapper for crisp Canvas vector icons that performs tactile motion
+/// when [triggerKey] changes or while [looping] is enabled.
+class AziAnimatedIcon extends StatefulWidget {
+  const AziAnimatedIcon(
+    this.kind, {
+    super.key,
+    this.size = 20,
+    this.color = const Color(0xFFF6F5F1),
+    this.strokeWidth = 1.85,
+    this.motion = AziIconMotion.bounce,
+    this.triggerKey,
+    this.looping = false,
+  });
+
+  final AziIconKind kind;
+  final double size;
+  final Color color;
+  final double strokeWidth;
+  final AziIconMotion motion;
+  final Object? triggerKey;
+  final bool looping;
+
+  @override
+  State<AziAnimatedIcon> createState() => _AziAnimatedIconState();
+}
+
+class _AziAnimatedIconState extends State<AziAnimatedIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: Duration(
+        milliseconds: widget.motion == AziIconMotion.pulse ? 1300 : 420,
+      ),
+    );
+    if (widget.looping) {
+      _ctrl.repeat(reverse: widget.motion == AziIconMotion.pulse);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AziAnimatedIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.looping != oldWidget.looping) {
+      if (widget.looping) {
+        _ctrl.repeat(reverse: widget.motion == AziIconMotion.pulse);
+      } else {
+        _ctrl.stop();
+        _ctrl.value = 0.0;
+      }
+      return;
+    }
+    if (widget.triggerKey != oldWidget.triggerKey && !widget.looping) {
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = AziIcon(
+      widget.kind,
+      size: widget.size,
+      color: widget.color,
+      strokeWidth: widget.strokeWidth,
+    );
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, child) {
+        final t = _ctrl.value;
+        switch (widget.motion) {
+          case AziIconMotion.spin:
+            final eased = widget.looping ? t : Curves.easeOutBack.transform(t);
+            return Transform.rotate(
+              angle: eased * math.pi * (widget.looping ? 2.0 : 1.0),
+              child: child,
+            );
+          case AziIconMotion.tilt:
+            final wave = math.sin(t * math.pi * 2.0) * (1.0 - t) * 0.22;
+            final scale = 1.0 + math.sin(t * math.pi) * 0.14;
+            return Transform.rotate(
+              angle: wave,
+              child: Transform.scale(scale: scale, child: child),
+            );
+          case AziIconMotion.pulse:
+            final scale = widget.looping
+                ? 0.94 + t * 0.14
+                : 1.0 + math.sin(t * math.pi) * 0.18;
+            return Transform.scale(scale: scale, child: child);
+          case AziIconMotion.bounce:
+            final scale = 1.0 + math.sin(t * math.pi) * 0.20;
+            final dy = -math.sin(t * math.pi) * 2.6;
+            return Transform.translate(
+              offset: Offset(0, dy),
+              child: Transform.scale(scale: scale, child: child),
+            );
+        }
+      },
+      child: icon,
+    );
   }
 }

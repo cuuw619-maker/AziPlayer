@@ -19,6 +19,8 @@ flutter:
   uses-material-design: false
   assets:
     - assets/svg/
+  shaders:
+    - shaders/studio_glow.frag
   fonts:
     - family: PlusJakartaSans
       fonts:

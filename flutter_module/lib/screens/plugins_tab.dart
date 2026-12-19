@@ -9,11 +9,16 @@ import '../theme/azi_studio_theme.dart';
 import '../widgets/azi_studio_icons.dart';
 import '../widgets/azi_studio_ui.dart';
 
-/// 4th bottom dock tab: Safe declarative JSON Plugin Sandbox (zero DCL, Google Play compliant).
+/// Safe declarative JSON Plugin Sandbox opened from Settings (zero DCL, Google Play compliant).
 class PluginsTab extends StatefulWidget {
-  const PluginsTab({super.key, required this.bridge});
+  const PluginsTab({
+    super.key,
+    required this.bridge,
+    this.asPushedPage = false,
+  });
 
   final AziBridgeController bridge;
+  final bool asPushedPage;
 
   @override
   State<PluginsTab> createState() => _PluginsTabState();
@@ -42,7 +47,7 @@ class _PluginsTabState extends State<PluginsTab> {
     'Все',
     'Шейдер',
     'Аудио',
-    'SyncLRC',
+    'Тексты',
     'Фильтр',
   ];
   static const List<String> _filterKeys = <String>[
@@ -75,7 +80,7 @@ class _PluginsTabState extends State<PluginsTab> {
     _editingPlugin = null;
     _editorCategory = 'shader';
     _idCtrl.text = 'studio_preset_${DateTime.now().millisecondsSinceEpoch % 10000}';
-    _nameCtrl.text = 'Мой студийный пресет';
+    _nameCtrl.text = 'Мой пресет';
     _descCtrl.text = 'Настраиваемое свечение обложки и плавность анимации.';
     _configCtrl.text =
         '{\n  "glowIntensity": 0.95,\n  "speedMultiplier": 1.15,\n  "vignetteStrength": 0.48\n}';
@@ -168,7 +173,7 @@ class _PluginsTabState extends State<PluginsTab> {
       return;
     }
     setState(() => _showEditor = false);
-    _setStatus('Плагин «$name» проверен Rust-песочницей и сохранён.');
+    _setStatus('Плагин «$name» проверен и сохранён.');
   }
 
   Future<void> _openExport() async {
@@ -212,7 +217,7 @@ class _PluginsTabState extends State<PluginsTab> {
         : state.plugins.where((p) => p.category == activeFilter).toList();
     final enabledCount = state.plugins.where((p) => p.enabled).length;
 
-    return Stack(
+    final content = Stack(
       children: <Widget>[
         CustomScrollView(
           physics: const BouncingScrollPhysics(),
@@ -225,6 +230,16 @@ class _PluginsTabState extends State<PluginsTab> {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
+                        if (widget.asPushedPage) ...<Widget>[
+                          AziIconButton(
+                            icon: AziIconKind.chevronLeft,
+                            semanticsLabel: 'Назад к настройкам',
+                            backgroundColor: colors.panelElevated,
+                            borderColor: colors.hairline,
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,7 +247,7 @@ class _PluginsTabState extends State<PluginsTab> {
                               Text('Плагины', style: type.display),
                               const SizedBox(height: 4),
                               Text(
-                                'Песочница Rust · активных: $enabledCount из ${state.plugins.length}',
+                                'Активных: $enabledCount из ${state.plugins.length}',
                                 style: type.caption,
                               ),
                             ],
@@ -343,57 +358,111 @@ class _PluginsTabState extends State<PluginsTab> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Только безопасные декларативные JSON-манифесты: без загрузки исполняемого кода (.dex/.jar/.so).',
+                      'Поддерживаются только безопасные JSON-настройки без стороннего кода.',
                       style: type.caption,
                     ),
                   ],
                 ),
               ),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 170),
-              sliver: SliverList.separated(
-                itemCount: items.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  return _PluginCard(
-                    item: item,
-                    onToggle: (next) async {
-                      final err = await widget.bridge.togglePlugin(item.id, next);
-                      if (err != null) {
-                        _setStatus(err, isError: true);
-                      }
-                    },
-                    onEdit: () => _openEditEditor(item),
-                    onDelete: item.builtIn
-                        ? null
-                        : () async {
-                            final err = await widget.bridge.deletePlugin(item.id);
-                            if (err != null) {
-                              _setStatus(err, isError: true);
-                            } else {
-                              _setStatus('Плагин «${item.name}» удалён.');
-                            }
-                          },
-                  );
-                },
+            if (items.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 140),
+                  child: Center(
+                    child: AziPanel(
+                      padding: const EdgeInsets.all(22),
+                      borderRadius: 20,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          AziIcon(
+                            AziIconKind.plugins,
+                            size: 36,
+                            color: colors.textMuted,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Плагинов пока нет',
+                            style: type.titleMd,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Встроенные пресеты убраны. Создайте свой JSON-плагин или импортируйте готовый файл.',
+                            textAlign: TextAlign.center,
+                            style: type.caption,
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: <Widget>[
+                              AziButton(
+                                label: 'Создать плагин',
+                                icon: AziIconKind.plus,
+                                compact: true,
+                                onPressed: _openCreateEditor,
+                              ),
+                              AziButton(
+                                label: 'Импорт JSON',
+                                icon: AziIconKind.download,
+                                variant: AziButtonVariant.secondary,
+                                compact: true,
+                                onPressed: _openImport,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 170),
+                sliver: SliverList.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return _PluginCard(
+                      item: item,
+                      onToggle: (next) async {
+                        final err = await widget.bridge.togglePlugin(item.id, next);
+                        if (err != null) {
+                          _setStatus(err, isError: true);
+                        }
+                      },
+                      onEdit: () => _openEditEditor(item),
+                      onDelete: () async {
+                        final err = await widget.bridge.deletePlugin(item.id);
+                        if (err != null) {
+                          _setStatus(err, isError: true);
+                        } else {
+                          _setStatus('Плагин «${item.name}» удалён.');
+                        }
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
           ],
         ),
         if (_showEditor)
           Positioned.fill(
             child: AziModalFrame(
               title: _editingPlugin == null ? 'Новый плагин' : 'Настройка плагина',
-              subtitle: 'Валидируется в Rust-песочнице без DCL',
+              subtitle: 'Проверка безопасности настроек',
               onClose: () => setState(() => _showEditor = false),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   AziSegmentedRail(
-                    labels: const <String>['Шейдер', 'Аудио', 'SyncLRC', 'Фильтр'],
+                    labels: const <String>['Фон', 'Звук', 'Тексты', 'Фильтр'],
                     selectedIndex: const <String>['shader', 'audio', 'lyrics', 'filter']
                         .indexOf(_editorCategory)
                         .clamp(0, 3),
@@ -496,6 +565,15 @@ class _PluginsTabState extends State<PluginsTab> {
             ),
           ),
       ],
+    );
+
+    if (!widget.asPushedPage) {
+      return content;
+    }
+
+    return ColoredBox(
+      color: colors.background,
+      child: SafeArea(child: content),
     );
   }
 }

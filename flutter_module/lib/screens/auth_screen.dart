@@ -100,7 +100,7 @@ class _AuthScreenState extends State<AuthScreen>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Студийный плеер нового поколения: адаптивный свет обложки, караоке SyncLRC, E2EE-чат и плагины на Rust.',
+                      'Музыкальный плеер с живыми текстами песен, фоном в цвет обложки и личным чатом.',
                       style: type.body.copyWith(color: colors.textSecondary),
                     ),
                     const SizedBox(height: 28),

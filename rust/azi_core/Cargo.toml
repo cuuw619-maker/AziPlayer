@@ -20,6 +20,11 @@ zeroize = { version = "1.8", features = ["derive"] }
 base64 = "0.22"
 getrandom = "0.2"
 
+[features]
+default = []
+# Enable real GPU wgpu pipeline when targeting environments with Vulkan/GLES wgpu deps configured.
+wgpu-gpu = []
+
 [profile.release]
 opt-level = 3
 lto = true

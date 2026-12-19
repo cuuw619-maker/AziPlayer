@@ -96,6 +96,18 @@ object AziNativeCore {
     private external fun nativeExportPluginsJson(): String
     private external fun nativeImportPluginsJson(rawJson: String): String
     private external fun nativeGetShaderOverridesJson(): String
+    private external fun nativeGetWgslStatusJson(): String
+    private external fun nativeRenderWgslGlowFrame(
+        width: Int,
+        height: Int,
+        timeSec: Float,
+        energy: Float,
+        intensity: Float,
+        isDark: Boolean,
+        colorA: Long,
+        colorB: Long,
+        colorC: Long
+    ): ByteArray?
 
     fun setTracks(tracks: List<AudioTrack>): Int {
         if (!isLoaded) return tracks.size
@@ -397,5 +409,38 @@ object AziNativeCore {
     fun getShaderOverridesJson(): String {
         if (!isLoaded) return "{}"
         return runCatching { nativeGetShaderOverridesJson() }.getOrDefault("{}")
+    }
+
+    fun getWgslStatusJson(): String {
+        if (!isLoaded) return """{"wgslLoaded":false,"mode":"impeller-fallback"}"""
+        return runCatching { nativeGetWgslStatusJson() }
+            .getOrDefault("""{"wgslLoaded":false,"mode":"impeller-fallback"}""")
+    }
+
+    fun renderWgslGlowFrame(
+        width: Int,
+        height: Int,
+        timeSec: Float,
+        energy: Float,
+        intensity: Float,
+        isDark: Boolean,
+        colorA: Long,
+        colorB: Long,
+        colorC: Long
+    ): ByteArray? {
+        if (!isLoaded) return null
+        return runCatching {
+            nativeRenderWgslGlowFrame(
+                width,
+                height,
+                timeSec,
+                energy,
+                intensity,
+                isDark,
+                colorA,
+                colorB,
+                colorC
+            )
+        }.getOrNull()
     }
 }

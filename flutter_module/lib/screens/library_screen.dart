@@ -13,10 +13,10 @@ import '../widgets/azi_svg_icons.dart';
 import '../widgets/now_playing_sheet.dart';
 import 'call_screen.dart';
 import 'chat_tab.dart';
-import 'plugins_tab.dart';
 import 'profile_tab.dart';
+import 'settings_tab.dart';
 
-/// Pure WidgetsApp 4-tab shell (`Песни`, `Чат`, `Плагины`, `Профиль`) with:
+/// Pure WidgetsApp 4-tab shell (`Песни`, `Чат`, `Профиль`, `Настройки`) with:
 /// - Spring-driven sliding dock capsule & outline↔filled SF-Symbol-inspired icons
 /// - Directed horizontal slide tab switching (zero AnimatedOpacity saveLayer)
 /// - Shared-element cover flight rect handoff to NowPlayingSheet
@@ -31,11 +31,14 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  int _tabIndex = 0; // 0=Песни, 1=Чат, 2=Плагины, 3=Профиль
+  int _tabIndex = 0; // 0=Песни, 1=Чат, 2=Профиль, 3=Настройки
+  int _smartCollection = 0; // 0=Все, 1=Недавние, 2=Любимые, 3=Редкие
   int _lastDirection = 1;
   bool _playerOpen = false;
   Rect? _launchArtRect;
   final GlobalKey _miniArtKey = GlobalKey();
+  final AziScrollVelocityTracker _songsVelocityTracker =
+      AziScrollVelocityTracker();
   late final TextEditingController _searchController;
   int _lastCelebratedNonce = 0;
   BadgeDetail? _celebratingBadge;
@@ -91,6 +94,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _openPlayer() {
     if (widget.bridge.state.currentTrack == null) return;
+    AziOverlayCoordinator.instance.dismissSecondaryMenus();
     setState(() {
       _launchArtRect = _captureMiniArtRect();
       _playerOpen = true;
@@ -99,6 +103,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _selectTab(int idx) {
     if (_tabIndex == idx) return;
+    AziOverlayCoordinator.instance.dismissSecondaryMenus();
     setState(() {
       _lastDirection = idx > _tabIndex ? 1 : -1;
       _tabIndex = idx;
@@ -141,7 +146,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             horizontal: 14,
                             vertical: 10,
                           ),
-                          onTap: () => _selectTab(2),
+                          onTap: () => _selectTab(3),
                           child: Row(
                             children: <Widget>[
                               AziIcon(
@@ -196,11 +201,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             bridge: widget.bridge,
                             state: state,
                             searchController: _searchController,
+                            smartCollection: _smartCollection,
+                            velocityTracker: _songsVelocityTracker,
+                            onSelectSmartCollection: (idx) =>
+                                setState(() => _smartCollection = idx),
                             onOpenPlayer: _openPlayer,
                           ),
                           ChatTab(bridge: widget.bridge, state: state),
-                          PluginsTab(bridge: widget.bridge),
                           ProfileTab(bridge: widget.bridge, state: state),
+                          SettingsTab(bridge: widget.bridge, state: state),
                         ],
                       ),
                     ),
@@ -210,8 +219,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
 
-          // Floating Mini-Player + 4-tab frosted dock (zero BackdropFilter blur)
-          if (!keyboardOpen)
+          // Floating Mini-Player + 4-tab frosted dock (hidden while fullscreen player is open)
+          if (!keyboardOpen && !_playerOpen)
             Positioned(
               left: 0,
               right: 0,
@@ -250,16 +259,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             badgeCount: chatBadgeCount,
                           ),
                           AziDockTabItem(
-                            icon: AziIconKind.plugins,
-                            activeIcon: AziIconKind.pluginsFilled,
-                            label: 'Плагины',
-                            badgeCount: safeMode ? 1 : 0,
-                          ),
-                          AziDockTabItem(
                             icon: AziIconKind.profile,
                             activeIcon: AziIconKind.profileFilled,
                             label: 'Профиль',
                             badgeCount: adminBadgeCount,
+                          ),
+                          AziDockTabItem(
+                            icon: AziIconKind.settings,
+                            activeIcon: AziIconKind.settingsFilled,
+                            label: 'Настройки',
+                            badgeCount: safeMode ? 1 : 0,
                           ),
                         ],
                       ),
@@ -522,25 +531,63 @@ class _StudioSongsTab extends StatelessWidget {
     required this.bridge,
     required this.state,
     required this.searchController,
+    required this.smartCollection,
+    required this.velocityTracker,
+    required this.onSelectSmartCollection,
     required this.onOpenPlayer,
   });
 
   final AziBridgeController bridge;
   final AziPlayerState state;
   final TextEditingController searchController;
+  final int smartCollection;
+  final AziScrollVelocityTracker velocityTracker;
+  final ValueChanged<int> onSelectSmartCollection;
   final VoidCallback onOpenPlayer;
 
-  static const List<String> _sortKeys = <String>['title', 'artist', 'duration'];
+  List<AudioTrackItem> _applySmartCollection(List<AudioTrackItem> source) {
+    if (smartCollection == 0) return source;
+    if (smartCollection == 2) {
+      return source
+          .where((t) => state.favoriteTrackKeys.contains(t.trackKey))
+          .toList(growable: false);
+    }
+    final stats = state.trackStats;
+    if (smartCollection == 1) {
+      final played = source
+          .where((t) => (stats[t.trackKey]?.lastPlayedMs ?? 0) > 0)
+          .toList(growable: true);
+      played.sort(
+        (a, b) => (stats[b.trackKey]?.lastPlayedMs ?? 0)
+            .compareTo(stats[a.trackKey]?.lastPlayedMs ?? 0),
+      );
+      return played;
+    }
+    // 3 = Редкие (least played first)
+    final rare = List<AudioTrackItem>.from(source);
+    rare.sort((a, b) {
+      final ca = stats[a.trackKey]?.playCount ?? 0;
+      final cb = stats[b.trackKey]?.playCount ?? 0;
+      if (ca != cb) return ca.compareTo(cb);
+      return a.title.compareTo(b.title);
+    });
+    return rare;
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
     final type = AziStudioTheme.typeOf(context);
-    final sortIdx = _sortKeys.indexOf(state.sortOrder).clamp(0, 2);
+    final displayedTracks = _applySmartCollection(state.tracks);
 
-    return CustomScrollView(
-      physics: const BouncingScrollPhysics(),
-      slivers: <Widget>[
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        velocityTracker.record(notification);
+        return false;
+      },
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: <Widget>[
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
@@ -557,8 +604,8 @@ class _StudioSongsTab extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             state.hasAudioPermission
-                                ? '${state.tracks.length} треков · Lossless Audio'
-                                : 'Требуется доступ к аудиофайлам',
+                                ? '${state.tracks.length} треков'
+                                : 'Нужен доступ к музыке',
                             style: type.caption,
                           ),
                         ],
@@ -597,27 +644,17 @@ class _StudioSongsTab extends StatelessWidget {
                 AziSegmentedRail(
                   labels: const <String>[
                     'Все',
-                    'Избранное',
-                    'По артисту',
-                    'По длине',
+                    'Недавние',
+                    'Любимые',
+                    'Редкие',
                   ],
-                  selectedIndex: state.favoritesOnly
-                      ? 1
-                      : sortIdx == 0
-                          ? 0
-                          : sortIdx + 1,
+                  selectedIndex: smartCollection,
                   onSelected: (idx) {
-                    if (idx == 0) {
-                      if (state.favoritesOnly) bridge.toggleFavoritesFilter();
-                      bridge.setSortOrder('title');
-                    } else if (idx == 1) {
-                      if (!state.favoritesOnly) bridge.toggleFavoritesFilter();
-                    } else if (idx == 2) {
-                      if (state.favoritesOnly) bridge.toggleFavoritesFilter();
-                      bridge.setSortOrder('artist');
+                    if (idx == 2 && !state.favoritesOnly) {
+                      onSelectSmartCollection(idx);
                     } else {
                       if (state.favoritesOnly) bridge.toggleFavoritesFilter();
-                      bridge.setSortOrder('duration');
+                      onSelectSmartCollection(idx);
                     }
                   },
                 ),
@@ -645,7 +682,7 @@ class _StudioSongsTab extends StatelessWidget {
                       Text('Доступ к медиатеке', style: type.titleMd),
                       const SizedBox(height: 6),
                       Text(
-                        'Разрешите чтение локальных аудиофайлов, чтобы Azi Player проиндексировал музыку через Rust.',
+                        'Разрешите доступ к аудиофайлам на устройстве, чтобы собрать вашу библиотеку.',
                         textAlign: TextAlign.center,
                         style: type.body.copyWith(color: colors.textSecondary),
                       ),
@@ -661,7 +698,7 @@ class _StudioSongsTab extends StatelessWidget {
               ),
             ),
           )
-        else if (state.tracks.isEmpty)
+        else if (displayedTracks.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
@@ -669,8 +706,12 @@ class _StudioSongsTab extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 140),
                 child: Text(
                   state.isLoadingTracks
-                      ? 'Индексация треков в Rust…'
-                      : 'Треки не найдены',
+                      ? 'Обновляем библиотеку…'
+                      : smartCollection == 1
+                          ? 'Здесь появятся недавно прослушанные треки'
+                          : smartCollection == 2
+                              ? 'Добавьте треки в любимые сердечком'
+                              : 'Треки не найдены',
                   style: type.body.copyWith(color: colors.textMuted),
                 ),
               ),
@@ -680,33 +721,40 @@ class _StudioSongsTab extends StatelessWidget {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 178),
             sliver: SliverList.separated(
-              itemCount: state.tracks.length,
+              itemCount: displayedTracks.length,
               separatorBuilder: (_, __) => Padding(
                 padding: const EdgeInsets.only(left: 72),
                 child: Container(height: 1, color: colors.hairline),
               ),
               itemBuilder: (context, idx) {
-                final track = state.tracks[idx];
+                final track = displayedTracks[idx];
                 final active = state.currentTrack?.trackKey == track.trackKey;
                 final isFav = state.favoriteTrackKeys.contains(track.trackKey);
-                return _StudioTrackRow(
-                  bridge: bridge,
-                  track: track,
-                  isActive: active,
-                  isFavorite: isFav,
-                  onTap: () {
-                    if (active) {
-                      onOpenPlayer();
-                    } else {
-                      bridge.playTrack(track.trackKey);
-                    }
-                  },
-                  onToggleFavorite: () => bridge.toggleFavorite(track.trackKey),
+                return AziVelocityReveal(
+                  key: ValueKey<String>(track.trackKey),
+                  index: idx,
+                  velocity: velocityTracker.velocity,
+                  child: _StudioTrackRow(
+                    bridge: bridge,
+                    track: track,
+                    isActive: active,
+                    isFavorite: isFav,
+                    onTap: () {
+                      if (active) {
+                        onOpenPlayer();
+                      } else {
+                        bridge.playTrack(track.trackKey);
+                      }
+                    },
+                    onToggleFavorite: () =>
+                        bridge.toggleFavorite(track.trackKey),
+                  ),
                 );
               },
             ),
           ),
       ],
+      ),
     );
   }
 }

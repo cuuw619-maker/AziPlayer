@@ -3,7 +3,6 @@ import 'package:flutter/widgets.dart';
 import '../bridge/azi_bridge.dart';
 import '../screens/user_profile_detail_screen.dart';
 import '../theme/azi_studio_theme.dart';
-import '../theme/azi_theme.dart';
 import '../widgets/azi_logo.dart';
 import '../widgets/azi_studio_icons.dart';
 import '../widgets/azi_studio_ui.dart';
@@ -57,6 +56,7 @@ class _ProfileTabState extends State<ProfileTab> {
   @override
   void initState() {
     super.initState();
+    AziOverlayCoordinator.instance.addListener(_onCoordinatorDismiss);
     if (widget.state.isGoogleUser) {
       _runUserSearch('');
     }
@@ -72,6 +72,7 @@ class _ProfileTabState extends State<ProfileTab> {
 
   @override
   void dispose() {
+    AziOverlayCoordinator.instance.removeListener(_onCoordinatorDismiss);
     _userSearchCtrl.dispose();
     _editNameCtrl.dispose();
     _editBioCtrl.dispose();
@@ -80,6 +81,18 @@ class _ProfileTabState extends State<ProfileTab> {
     _nickReasonCtrl.dispose();
     _rejectReasonCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCoordinatorDismiss() {
+    if (!mounted || !_hasOverlay) return;
+    setState(() {
+      _rejectTitle = null;
+      _onRejectConfirmed = null;
+      _inspectedBadge = null;
+      _showEditProfile = false;
+      _showShortNickSheet = false;
+      _nicknameDialogKind = null;
+    });
   }
 
   void _closeTopOverlay() {
@@ -204,7 +217,6 @@ class _ProfileTabState extends State<ProfileTab> {
     final state = widget.state;
     final colors = AziStudioTheme.colorsOf(context);
     final type = AziStudioTheme.typeOf(context);
-    final selectedPalette = AziAccentPalette.fromId(state.accentPalette);
     final profile = state.myProfile;
     final shortAllowed =
         state.isChiefAdmin || (profile?.shortNicknameAllowed ?? false);
@@ -575,80 +587,6 @@ class _ProfileTabState extends State<ProfileTab> {
                 ),
               ],
 
-              // Appearance, Colors & Account Controls
-              const SizedBox(height: 18),
-              _SectionContainer(
-                title: 'Оформление и библиотека',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _ModeChoiceButton(
-                            label: 'Тёмная',
-                            icon: AziIconKind.moon,
-                            selected: state.darkTheme,
-                            onTap: () {
-                              if (!state.darkTheme) widget.bridge.toggleTheme();
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _ModeChoiceButton(
-                            label: 'Светлая',
-                            icon: AziIconKind.sun,
-                            selected: !state.darkTheme,
-                            onTap: () {
-                              if (state.darkTheme) widget.bridge.toggleTheme();
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: AziAccentPalette.values
-                          .map(
-                            (palette) => AziChip(
-                              label: palette.label,
-                              selected: palette == selectedPalette,
-                              onTap: () =>
-                                  widget.bridge.setAccentPalette(palette.id),
-                            ),
-                          )
-                          .toList(growable: false),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: AziButton(
-                            label: 'Обновить треки',
-                            icon: AziIconKind.refresh,
-                            variant: AziButtonVariant.secondary,
-                            compact: true,
-                            onPressed: widget.bridge.refreshTracks,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: AziButton(
-                            label: state.isGuest ? 'Сменить вход' : 'Выйти',
-                            icon: AziIconKind.logout,
-                            variant: AziButtonVariant.ghost,
-                            compact: true,
-                            onPressed: widget.bridge.signOut,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
 
@@ -1575,63 +1513,6 @@ class _NicknameRequestCard extends StatelessWidget {
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _ModeChoiceButton extends StatelessWidget {
-  const _ModeChoiceButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final AziIconKind icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AziStudioTheme.colorsOf(context);
-    final type = AziStudioTheme.typeOf(context);
-    return AziSpringPress(
-      scaleDown: 0.95,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: AziSprings.smoothOut,
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-        decoration: BoxDecoration(
-          color: selected
-              ? colors.accent.withValues(alpha: colors.isDark ? 0.18 : 0.12)
-              : colors.panelElevated,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? colors.accent : colors.hairline,
-            width: 1,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            AziIcon(
-              icon,
-              size: 18,
-              color: selected ? colors.accent : colors.textSecondary,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: type.bodyMedium.copyWith(
-                color: selected ? colors.textPrimary : colors.textSecondary,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

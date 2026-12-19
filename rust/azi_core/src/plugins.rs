@@ -126,53 +126,9 @@ fn registry() -> &'static Mutex<PluginRegistry> {
     REGISTRY.get_or_init(|| Mutex::new(PluginRegistry::with_defaults()))
 }
 
+/// Built-in plugins removed by design: users add/import only the plugins they want.
 pub fn default_plugins() -> Vec<PluginManifest> {
-    vec![
-        PluginManifest {
-            id: "studio_glow_warm".to_string(),
-            name: "Тёплый студийный свет".to_string(),
-            version: "1.0.0".to_string(),
-            author: "Azi Studio".to_string(),
-            category: "shader".to_string(),
-            enabled: true,
-            description: "Мягко усиливает янтарное свечение обложки и сглаживает скорость движения GLSL-облаков.".to_string(),
-            config_json: r#"{"glowIntensity":0.82,"speedMultiplier":0.88,"warmthShift":0.16,"vignetteStrength":0.56,"saturationBoost":1.10}"#.to_string(),
-            built_in: true,
-        },
-        PluginManifest {
-            id: "karaoke_offset_clean".to_string(),
-            name: "SyncLRC: чистый текст".to_string(),
-            version: "1.0.0".to_string(),
-            author: "Azi Studio".to_string(),
-            category: "lyrics".to_string(),
-            enabled: true,
-            description: "Убирает служебные метки [Verse], (Official), [Припев] и позволяет задать сдвиг тайминга караоке.".to_string(),
-            config_json: r#"{"timingOffsetMs":0,"stripBrackets":true,"stripParensTags":true,"uppercaseActive":false,"fadeInactiveAlpha":0.34}"#.to_string(),
-            built_in: true,
-        },
-        PluginManifest {
-            id: "bass_focus_eq".to_string(),
-            name: "Студийный бас-контур".to_string(),
-            version: "1.0.0".to_string(),
-            author: "Azi Studio".to_string(),
-            category: "audio".to_string(),
-            enabled: false,
-            description: "Мягкий подъём низких частот (+2.5 дБ) и лёгкая разборчивость вокала для наушников.".to_string(),
-            config_json: r#"{"bassGainDb":2.5,"midGainDb":0.6,"trebleGainDb":1.0,"preampDb":-0.5}"#.to_string(),
-            built_in: true,
-        },
-        PluginManifest {
-            id: "short_tracks_filter".to_string(),
-            name: "Без коротких джинглов".to_string(),
-            version: "1.0.0".to_string(),
-            author: "Azi Studio".to_string(),
-            category: "filter".to_string(),
-            enabled: false,
-            description: "Скрывает аудиофайлы короче 35 секунд (уведомления, голосовые и обрывки) из списка песен.".to_string(),
-            config_json: r#"{"minDurationSec":35,"maxDurationSec":0,"excludeKeywords":["ringtone","voice note","alarm"]}"#.to_string(),
-            built_in: true,
-        },
-    ]
+    Vec::new()
 }
 
 fn is_valid_id(id: &str) -> bool {

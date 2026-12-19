@@ -34,10 +34,22 @@ class _ChatTabState extends State<ChatTab> {
   String? _feedback;
 
   @override
+  void initState() {
+    super.initState();
+    AziOverlayCoordinator.instance.addListener(_onCoordinatorDismiss);
+  }
+
+  @override
   void dispose() {
+    AziOverlayCoordinator.instance.removeListener(_onCoordinatorDismiss);
     _searchCtrl.dispose();
     _emojiTitleCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCoordinatorDismiss() {
+    if (!mounted || !_emojiSheetOpen) return;
+    setState(() => _emojiSheetOpen = false);
   }
 
   Future<void> _searchFriends(String query) async {
@@ -141,7 +153,7 @@ class _ChatTabState extends State<ChatTab> {
                     Text('Защищённый мессенджер', style: type.titleMd),
                     const SizedBox(height: 6),
                     Text(
-                      'Войдите через Google, чтобы искать друзей по @никнейму, обмениваться голосовыми и видеосообщениями со сквозным шифрованием Rust.',
+                      'Войдите через Google, чтобы искать друзей по @никнейму и отправлять защищённые сообщения, голосовые и видео.',
                       style: type.body.copyWith(color: colors.textSecondary),
                     ),
                     const SizedBox(height: 16),
@@ -397,7 +409,7 @@ class _ChatTabState extends State<ChatTab> {
                   const SizedBox(width: 8),
                   Text(
                     state.chatKeysReady
-                        ? 'Ядро Rust активно'
+                        ? 'Шифрование активно'
                         : 'Инициализация...',
                     style: type.caption,
                   ),

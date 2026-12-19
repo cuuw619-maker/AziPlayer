@@ -170,66 +170,22 @@ object CrashShield {
 
     fun loadPersistedPluginsJson(): String {
         val ctx = appContext ?: return "[]"
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PERSISTED_PLUGINS, null)
             ?.takeIf { it.isNotBlank() }
-            ?: defaultFallbackPluginsJson()
+            ?: return "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            val filtered = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (!obj.optBoolean("builtIn", false)) {
+                    filtered.put(obj)
+                }
+            }
+            filtered.toString()
+        }.getOrDefault("[]")
     }
 
-    fun defaultFallbackPluginsJson(): String {
-        val arr = JSONArray()
-        arr.put(
-            JSONObject().apply {
-                put("id", "studio_glow_warm")
-                put("name", "Тёплый студийный свет")
-                put("version", "1.0.0")
-                put("author", "Azi Studio")
-                put("category", "shader")
-                put("enabled", true)
-                put("description", "Мягко усиливает янтарное свечение обложки и сглаживает скорость движения GLSL-облаков.")
-                put("configJson", """{"glowIntensity":0.82,"speedMultiplier":0.88,"warmthShift":0.16,"vignetteStrength":0.56,"saturationBoost":1.10}""")
-                put("builtIn", true)
-            }
-        )
-        arr.put(
-            JSONObject().apply {
-                put("id", "karaoke_offset_clean")
-                put("name", "SyncLRC: чистый текст")
-                put("version", "1.0.0")
-                put("author", "Azi Studio")
-                put("category", "lyrics")
-                put("enabled", true)
-                put("description", "Убирает служебные метки [Verse], (Official), [Припев] и позволяет задать сдвиг тайминга караоке.")
-                put("configJson", """{"timingOffsetMs":0,"stripBrackets":true,"stripParensTags":true,"uppercaseActive":false,"fadeInactiveAlpha":0.34}""")
-                put("builtIn", true)
-            }
-        )
-        arr.put(
-            JSONObject().apply {
-                put("id", "bass_focus_eq")
-                put("name", "Студийный бас-контур")
-                put("version", "1.0.0")
-                put("author", "Azi Studio")
-                put("category", "audio")
-                put("enabled", false)
-                put("description", "Мягкий подъём низких частот (+2.5 дБ) и лёгкая разборчивость вокала для наушников.")
-                put("configJson", """{"bassGainDb":2.5,"midGainDb":0.6,"trebleGainDb":1.0,"preampDb":-0.5}""")
-                put("builtIn", true)
-            }
-        )
-        arr.put(
-            JSONObject().apply {
-                put("id", "short_tracks_filter")
-                put("name", "Без коротких джинглов")
-                put("version", "1.0.0")
-                put("author", "Azi Studio")
-                put("category", "filter")
-                put("enabled", false)
-                put("description", "Скрывает аудиофайлы короче 35 секунд из списка песен.")
-                put("configJson", """{"minDurationSec":35,"maxDurationSec":0,"excludeKeywords":["ringtone","voice note","alarm"]}""")
-                put("builtIn", true)
-            }
-        )
-        return arr.toString()
-    }
+    fun defaultFallbackPluginsJson(): String = "[]"
 }

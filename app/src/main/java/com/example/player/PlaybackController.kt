@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -36,7 +37,9 @@ data class PlaybackSnapshot(
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val hasActiveQueue: Boolean = false,
-    val disqualifiedBySkip: Boolean = false
+    val disqualifiedBySkip: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f
 )
 
 private data class ListenAttemptTracker(
@@ -57,12 +60,18 @@ class PlaybackController(context: Context) {
     private var queueJob: Job? = null
     private var pendingAction: ((MediaController) -> Unit)? = null
     private var listenTracker: ListenAttemptTracker? = null
+    private var lastReportedTrackKey: String? = null
+    private var desiredSpeed: Float = 1.0f
+    private var desiredPitch: Float = 1.0f
 
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
     private val _fullListenCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val fullListenCompleted: SharedFlow<String> = _fullListenCompleted.asSharedFlow()
+
+    var onTrackStarted: ((String) -> Unit)? = null
+    var onTrackTransitionForSleep: (() -> Boolean)? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -72,6 +81,21 @@ class PlaybackController(context: Context) {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             syncFromPlayer(controller ?: return)
             if (isPlaying) startPositionTicker() else stopPositionTicker()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val newId = mediaItem?.mediaId
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                val stoppedForSleep = onTrackTransitionForSleep?.invoke() == true
+                if (stoppedForSleep) {
+                    controller?.pause()
+                    return
+                }
+            }
+            if (!newId.isNullOrBlank() && newId != lastReportedTrackKey) {
+                lastReportedTrackKey = newId
+                onTrackStarted?.invoke(newId)
+            }
         }
     }
 
@@ -87,6 +111,9 @@ class PlaybackController(context: Context) {
             runCatching { future.get() }.onSuccess { mediaController ->
                 controller = mediaController
                 mediaController.addListener(playerListener)
+                if (desiredSpeed != 1.0f || desiredPitch != 1.0f) {
+                    mediaController.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
+                }
                 syncFromPlayer(mediaController)
                 if (mediaController.isPlaying) startPositionTicker()
                 pendingAction?.invoke(mediaController)
@@ -127,8 +154,14 @@ class PlaybackController(context: Context) {
                     disqualifiedByForwardSeek = startPositionMs > 2500L
                 )
                 player.setMediaItems(mediaItems, startIndex, startPositionMs.coerceAtLeast(0L))
+                player.volume = 1.0f
+                player.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                 player.prepare()
                 player.playWhenReady = autoPlay
+                if (autoPlay) {
+                    lastReportedTrackKey = startKey
+                    onTrackStarted?.invoke(startKey)
+                }
                 syncFromPlayer(player)
             }
         }
@@ -156,12 +189,45 @@ class PlaybackController(context: Context) {
             if (player.isPlaying) {
                 player.pause()
             } else {
+                player.volume = 1.0f
                 if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
                     player.prepare()
                 }
                 player.play()
             }
         }
+    }
+
+    fun pausePlayback() {
+        withController { player ->
+            player.pause()
+        }
+    }
+
+    fun setFadeVolume(volume: Float) {
+        withController { player ->
+            player.volume = volume.coerceIn(0.0f, 1.0f)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.5f, 2.0f)
+        desiredSpeed = safe
+        withController { player ->
+            player.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
+            syncFromPlayer(player)
+        }
+        _snapshot.update { it.copy(playbackSpeed = safe) }
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        val safe = pitch.coerceIn(0.5f, 2.0f)
+        desiredPitch = safe
+        withController { player ->
+            player.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
+            syncFromPlayer(player)
+        }
+        _snapshot.update { it.copy(playbackPitch = safe) }
     }
 
     fun seekTo(positionMs: Long) {
@@ -172,7 +238,6 @@ class PlaybackController(context: Context) {
             if (tracker != null && safe > currentPos + 2000L) {
                 tracker.disqualifiedByForwardSeek = true
             } else if (tracker != null && safe <= 1500L && tracker.disqualifiedByForwardSeek) {
-                // Restarting the track cleanly resets the listen attempt
                 tracker.disqualifiedByForwardSeek = false
                 tracker.continuousPlayMs = 0L
                 tracker.completedSubmitted = false
@@ -192,6 +257,7 @@ class PlaybackController(context: Context) {
 
     fun skipNext() {
         withController { player ->
+            player.volume = 1.0f
             if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
             } else if (player.mediaItemCount > 0) {
@@ -203,6 +269,7 @@ class PlaybackController(context: Context) {
 
     fun skipPrevious(forcePreviousTrack: Boolean = false) {
         withController { player ->
+            player.volume = 1.0f
             if (!forcePreviousTrack && player.currentPosition > 3500L) {
                 seekTo(0L)
             } else if (player.hasPreviousMediaItem()) {
@@ -250,7 +317,6 @@ class PlaybackController(context: Context) {
             tracker.durationMs = duration
         }
         val activeDuration = tracker.durationMs
-        // Handle genuine Repeat-One loop back to start
         if (activeDuration > 5000L && pos < 2000L && tracker.lastPositionMs > (activeDuration * 0.80)) {
             tracker.continuousPlayMs = 0L
             tracker.disqualifiedByForwardSeek = false
@@ -264,7 +330,6 @@ class PlaybackController(context: Context) {
             if (delta in 1L..2500L && !tracker.disqualifiedByForwardSeek) {
                 tracker.continuousPlayMs += delta
             } else if (delta > 2500L) {
-                // Catch external seeks (e.g. lock screen / notification scrubber forward)
                 tracker.disqualifiedByForwardSeek = true
             }
         }
@@ -289,6 +354,7 @@ class PlaybackController(context: Context) {
         val pos = player.currentPosition.coerceAtLeast(0L)
         evaluateListenProgress(currentId, pos, duration, player.isPlaying)
         val disq = listenTracker?.disqualifiedByForwardSeek == true
+        val params = player.playbackParameters
 
         _snapshot.update { prev ->
             if (prev.currentTrackKey == currentId &&
@@ -298,7 +364,9 @@ class PlaybackController(context: Context) {
                 prev.shuffleEnabled == player.shuffleModeEnabled &&
                 prev.repeatMode == player.repeatMode &&
                 prev.hasActiveQueue == (player.mediaItemCount > 0) &&
-                prev.disqualifiedBySkip == disq
+                prev.disqualifiedBySkip == disq &&
+                prev.playbackSpeed == params.speed &&
+                prev.playbackPitch == params.pitch
             ) {
                 prev
             } else {
@@ -310,7 +378,9 @@ class PlaybackController(context: Context) {
                     shuffleEnabled = player.shuffleModeEnabled,
                     repeatMode = player.repeatMode,
                     hasActiveQueue = player.mediaItemCount > 0,
-                    disqualifiedBySkip = disq
+                    disqualifiedBySkip = disq,
+                    playbackSpeed = params.speed,
+                    playbackPitch = params.pitch
                 )
             }
         }

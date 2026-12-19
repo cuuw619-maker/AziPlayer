@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:azi_flutter_module/bridge/azi_bridge.dart';
 import 'package:azi_flutter_module/main.dart';
@@ -110,11 +111,18 @@ void main() {
     expect(state.favoriteTrackKeys.contains('10'), isTrue);
   });
 
-  test('AziAccentPalette maps curated palette ids and falls back to platinum', () {
+  test('AziAccentPalette maps all 10 palette ids and falls back to platinum', () {
+    expect(AziAccentPalette.values.length, 10);
+    expect(AziAccentPalette.fromId('platinum'), AziAccentPalette.platinum);
     expect(AziAccentPalette.fromId('champagne'), AziAccentPalette.champagne);
+    expect(AziAccentPalette.fromId('amber'), AziAccentPalette.amber);
     expect(AziAccentPalette.fromId('crimson'), AziAccentPalette.crimson);
+    expect(AziAccentPalette.fromId('fuchsia'), AziAccentPalette.fuchsia);
+    expect(AziAccentPalette.fromId('lavender'), AziAccentPalette.lavender);
     expect(AziAccentPalette.fromId('cobalt'), AziAccentPalette.cobalt);
+    expect(AziAccentPalette.fromId('azure'), AziAccentPalette.azure);
     expect(AziAccentPalette.fromId('emerald'), AziAccentPalette.emerald);
+    expect(AziAccentPalette.fromId('mint'), AziAccentPalette.mint);
     expect(AziAccentPalette.fromId('unknown'), AziAccentPalette.platinum);
   });
 
@@ -130,7 +138,7 @@ void main() {
     expect(find.text('Продолжить без аккаунта'), findsOneWidget);
   });
 
-  testWidgets('Guest Library shows Песни and Профиль bottom tabs and switches', (tester) async {
+  testWidgets('Guest Library shows 4 tabs, locked Plugins, and 10 color circles', (tester) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(commandsChannel, (call) async {
@@ -144,6 +152,7 @@ void main() {
           'hasAudioPermission': true,
           'rustLoaded': true,
           'favoriteTrackKeys': <String>[],
+          'pluginsJson': '[]',
           'tracks': <Object?>[
             {
               'trackKey': '1',
@@ -169,15 +178,9 @@ void main() {
 
     expect(find.text('Песни'), findsWidgets);
     expect(find.text('Чат'), findsWidgets);
-    expect(find.text('Плагины'), findsWidgets);
     expect(find.text('Профиль'), findsWidgets);
+    expect(find.text('Настройки'), findsWidgets);
     expect(find.text('Monochrome Pulse'), findsOneWidget);
-
-    await tester.tap(find.text('Плагины').last);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Создать плагин'), findsOneWidget);
-    expect(find.text('Тёплый студийный свет'), findsOneWidget);
 
     await tester.tap(find.text('Чат').last);
     await tester.pumpAndSettle();
@@ -188,8 +191,79 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Гостевой режим'), findsOneWidget);
-    expect(find.text('Оформление и библиотека'), findsOneWidget);
-    expect(find.text('Платина'), findsOneWidget);
+
+    await tester.tap(find.text('Настройки').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Плагины'), findsOneWidget);
+    expect(find.text('В разработке'), findsWidgets);
+    await tester.tap(find.text('Плагины'));
+    await tester.pumpAndSettle();
+    expect(find.text('Раздел появится в ближайшем обновлении.'), findsOneWidget);
+
+    expect(find.text('Звук и эквалайзер'), findsOneWidget);
+
+    final settingsScroll = find.byType(Scrollable).last;
+    await tester.scrollUntilVisible(
+      find.text('Таймер сна'),
+      260,
+      scrollable: settingsScroll,
+    );
+    expect(find.text('Таймер сна'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Цвет акцента'),
+      260,
+      scrollable: settingsScroll,
+    );
+    expect(find.text('Цвет акцента'), findsOneWidget);
+    // Color circles must have no visible text names.
+    expect(find.text('Платина'), findsNothing);
+    expect(find.bySemanticsLabel('Платина'), findsOneWidget);
+    expect(find.bySemanticsLabel('Мята'), findsOneWidget);
+  });
+
+  test('prefetchLyricsAround preloads [-1, 0, +1, +2] window with LRU cache', () async {
+    final requestedTitles = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(commandsChannel, (call) async {
+      if (call.method == 'fetchTrackLyrics') {
+        final args = call.arguments as Map<Object?, Object?>;
+        final title = (args['title'] as String?) ?? '';
+        requestedTitles.add(title);
+        return <String, Object?>{
+          'ok': true,
+          'sourceTrack': title,
+          'sourceArtist': 'Artist',
+          'parsedJson':
+              '{"mode":"line","lines":[{"startMs":1000,"endMs":3000,"text":"Line $title","words":[]}]}',
+        };
+      }
+      return true;
+    });
+
+    final controller = AziBridgeController();
+    addTearDown(controller.dispose);
+
+    const queue = <AudioTrackItem>[
+      AudioTrackItem(trackKey: 't0', title: 'T0', artist: 'A', album: '', durationMs: 100000, durationLabel: '1:40'),
+      AudioTrackItem(trackKey: 't1', title: 'T1', artist: 'A', album: '', durationMs: 100000, durationLabel: '1:40'),
+      AudioTrackItem(trackKey: 't2', title: 'T2', artist: 'A', album: '', durationMs: 100000, durationLabel: '1:40'),
+      AudioTrackItem(trackKey: 't3', title: 'T3', artist: 'A', album: '', durationMs: 100000, durationLabel: '1:40'),
+      AudioTrackItem(trackKey: 't4', title: 'T4', artist: 'A', album: '', durationMs: 100000, durationLabel: '1:40'),
+    ];
+
+    controller.prefetchLyricsAround(queue[1], queue: queue);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(requestedTitles.toSet(), <String>{'T0', 'T1', 'T2', 'T3'});
+    expect(controller.peekCachedLyrics('t2')?.lines.first.text, 'Line T2');
+
+    // Second call hits cache with zero extra network calls.
+    controller.prefetchLyricsAround(queue[1], queue: queue);
+    await Future<void>.delayed(Duration.zero);
+    expect(requestedTitles.length, 4);
   });
 
   test('AziPlayerState reads googleSignInAvailable flag and SyncLRC lyrics', () {
@@ -285,6 +359,92 @@ void main() {
     expect(shader.glowIntensity, closeTo(1.15, 0.001));
     expect(shader.speedMultiplier, closeTo(0.7, 0.001));
     expect(shader.vignetteStrength, closeTo(0.4, 0.001));
+
+    expect(PluginItem.parseListJson(null), isEmpty);
+    expect(PluginItem.parseListJson('[]'), isEmpty);
+    expect(PluginItem.defaultTemplates, isEmpty);
+    final filtered = PluginItem.parseListJson(
+      '[{"id":"legacy","name":"Old","category":"shader","builtIn":true,"configJson":"{}"},{"id":"user_1","name":"Custom","category":"audio","builtIn":false,"configJson":"{}"}]',
+    );
+    expect(filtered.length, 1);
+    expect(filtered.first.id, 'user_1');
+  });
+
+  test('SyncLrcLyrics.fromRawText parses enhanced LRC, SRT, WebVTT, and JSON', () {
+    final lrc = SyncLrcLyrics.fromRawText(
+      '[00:01.00]<00:01.00>hel<00:01.30>lo <00:01.60>world',
+      sourceTrack: 'Demo',
+    );
+    expect(lrc.ok, isTrue);
+    expect(lrc.lines.length, 1);
+    expect(lrc.lines.first.words.length, 3);
+    expect(lrc.lines.first.words[0].text, 'hel');
+    expect(lrc.lines.first.words[1].text, 'lo');
+    expect(lrc.lines.first.words[1].spaceBefore, isFalse);
+    expect(lrc.lines.first.words[2].text, 'world');
+    expect(lrc.lines.first.words[2].spaceBefore, isTrue);
+
+    final srt = SyncLrcLyrics.fromRawText(
+      '1\n00:00:02,000 --> 00:00:05,500\nFirst line\n\n2\n00:00:06,000 --> 00:00:09,000\nSecond line',
+    );
+    expect(srt.lines.length, 2);
+    expect(srt.lines.first.startMs, 2000);
+    expect(srt.lines.first.endMs, 5500);
+    expect(srt.lines.last.text, 'Second line');
+
+    final vtt = SyncLrcLyrics.fromRawText(
+      'WEBVTT\n\n00:00:01.250 --> 00:00:03.750\nCaption one',
+    );
+    expect(vtt.lines.length, 1);
+    expect(vtt.lines.first.startMs, 1250);
+    expect(vtt.lines.first.endMs, 3750);
+    expect(vtt.lines.first.text, 'Caption one');
+
+    final jsonLyrics = SyncLrcLyrics.fromRawText(
+      '{"mode":"karaoke","lines":[{"startMs":500,"endMs":1500,"text":"hi there","words":[{"text":"hi","startMs":500,"endMs":900,"spaceBefore":false},{"text":"there","startMs":900,"endMs":1500,"spaceBefore":true}]}]}',
+    );
+    expect(jsonLyrics.mode, 'karaoke');
+    expect(jsonLyrics.lines.first.words.length, 2);
+    expect(jsonLyrics.lines.first.words.last.spaceBefore, isTrue);
+  });
+
+  test('AziPlayerState parses audio effects, sleep timer, shader mode, and track stats', () {
+    final state = AziPlayerState.fromMap({
+      'authMode': 'guest',
+      'playback': {
+        'currentTrackKey': '42',
+        'isPlaying': true,
+        'positionMs': 12000,
+        'durationMs': 180000,
+        'playbackSpeed': 1.25,
+        'playbackPitch': 0.9,
+      },
+      'eqEnabled': true,
+      'eqPresetId': 'bass_boost',
+      'eqBandsDb': [4.0, 2.5, 0.0, 1.0, 2.0],
+      'bassBoostStrength': 650,
+      'sleepTimerRemainingSec': 900,
+      'sleepTimerEndOfTrack': false,
+      'shaderMode': 'impeller',
+      'trackStats': {
+        '42': {
+          'playCount': 7,
+          'lastPlayedMs': 1700000000000,
+        },
+      },
+    });
+
+    expect(state.playbackSpeed, closeTo(1.25, 0.001));
+    expect(state.playbackPitch, closeTo(0.9, 0.001));
+    expect(state.eqEnabled, isTrue);
+    expect(state.eqPresetId, 'bass_boost');
+    expect(state.eqBandsDb, [4.0, 2.5, 0.0, 1.0, 2.0]);
+    expect(state.bassBoostStrength, 650);
+    expect(state.sleepTimerRemainingSec, 900);
+    expect(state.sleepTimerEndOfTrack, isFalse);
+    expect(state.shaderMode, 'impeller');
+    expect(state.trackStats['42']?.playCount, 7);
+    expect(state.trackStats['42']?.lastPlayedMs, 1700000000000);
   });
 
   testWidgets('Crash Shield intercepts errors and renders recovery overlay', (tester) async {

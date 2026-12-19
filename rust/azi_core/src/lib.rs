@@ -5,13 +5,14 @@ pub mod crypto;
 pub mod lyrics;
 pub mod messenger;
 pub mod plugins;
+pub mod wgsl_glow;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint, jintArray, jlong, jstring, JNI_TRUE};
+use jni::sys::{jboolean, jbyteArray, jfloat, jint, jintArray, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 use serde::{Deserialize, Serialize};
 
@@ -734,6 +735,58 @@ pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeGetShaderOverri
     make_jstring(&mut env, &json)
 }
 
+// --- WGSL Glow Shader JNI ---
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeGetWgslStatusJson(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = crash_shield::guard_panic_or(
+        "jni.wgslStatus",
+        r#"{"wgslLoaded":false}"#.to_string(),
+        wgsl_glow::wgsl_backend_status_json,
+    );
+    make_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_rust_AziNativeCore_nativeRenderWgslGlowFrame(
+    env: JNIEnv,
+    _class: JClass,
+    width: jint,
+    height: jint,
+    time_sec: jfloat,
+    energy: jfloat,
+    intensity: jfloat,
+    is_dark: jboolean,
+    color_a: jlong,
+    color_b: jlong,
+    color_c: jlong,
+) -> jbyteArray {
+    let bytes = crash_shield::guard_panic_or(
+        "jni.wgslGlowFrame",
+        Vec::new(),
+        || {
+            wgsl_glow::render_ambient_glow_rgba(wgsl_glow::WgslGlowParams {
+                width: width.clamp(8, 128) as usize,
+                height: height.clamp(8, 128) as usize,
+                time_sec,
+                energy,
+                intensity,
+                is_dark: is_dark == JNI_TRUE,
+                color_a: wgsl_glow::unpack_argb_rgb(color_a as i64),
+                color_b: wgsl_glow::unpack_argb_rgb(color_b as i64),
+                color_c: wgsl_glow::unpack_argb_rgb(color_c as i64),
+            })
+        },
+    );
+    match env.byte_array_from_slice(&bytes) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // --- Messenger & E2EE Crypto JNI ---
 
 #[no_mangle]
@@ -1006,5 +1059,54 @@ mod tests {
         let smoothed = audio_fft::smooth_bars(&vec![0.0; 16], &raw, 0.5, 0.2);
         let energy = audio_fft::compute_energy(&smoothed);
         assert!((0.0..=1.0).contains(&energy));
+    }
+
+    #[test]
+    fn parses_syllables_srt_vtt_and_json_lyrics() {
+        let syl = "[00:05.00]<00:05.00>не<00:05.25>бо <00:05.60>поёт";
+        let p_syl = parse_synclrc_lyrics(syl, "", 30_000);
+        assert_eq!(p_syl.mode, "karaoke");
+        assert_eq!(p_syl.lines[0].words.len(), 3);
+        assert_eq!(p_syl.lines[0].words[0].text, "не");
+        assert_eq!(p_syl.lines[0].words[1].text, "бо");
+        assert!(!p_syl.lines[0].words[1].space_before);
+        assert!(p_syl.lines[0].words[2].space_before);
+
+        let srt = "1\n00:00:01,000 --> 00:00:03,500\nПервая строка\n\n2\n00:00:09,000 --> 00:00:12,000\nВторая строка\n";
+        let p_srt = parse_synclrc_lyrics(srt, "", 30_000);
+        assert_eq!(p_srt.lines.len(), 2);
+        assert_eq!(p_srt.lines[0].start_ms, 1_000);
+        assert_eq!(p_srt.lines[0].end_ms, 3_500);
+        assert_eq!(p_srt.lines[1].start_ms, 9_000);
+
+        let vtt = "WEBVTT\n\n00:02.100 --> 00:04.900\n<00:02.100>Привет <00:02.800>мир\n";
+        let p_vtt = parse_synclrc_lyrics(vtt, "", 30_000);
+        assert_eq!(p_vtt.mode, "karaoke");
+        assert_eq!(p_vtt.lines.len(), 1);
+        assert_eq!(p_vtt.lines[0].words[0].text, "Привет");
+
+        let json_l = r#"{"lines":[{"startMs":1000,"endMs":2400,"text":"Glow night"}]}"#;
+        let p_json = parse_synclrc_lyrics(json_l, "", 30_000);
+        assert_eq!(p_json.lines.len(), 1);
+        assert_eq!(p_json.lines[0].text, "Glow night");
+    }
+
+    #[test]
+    fn default_plugins_are_empty_and_wgsl_renders_rgba() {
+        assert!(plugins::default_plugins().is_empty());
+        assert!(wgsl_glow::AMBIENT_GLOW_WGSL.contains("fn fs_main"));
+        let frame = wgsl_glow::render_ambient_glow_rgba(wgsl_glow::WgslGlowParams {
+            width: 16,
+            height: 16,
+            time_sec: 1.5,
+            energy: 0.4,
+            intensity: 0.9,
+            is_dark: true,
+            color_a: [0.8, 0.2, 0.4],
+            color_b: [0.2, 0.5, 0.9],
+            color_c: [0.5, 0.3, 0.7],
+        });
+        assert_eq!(frame.len(), 16 * 16 * 4);
+        assert_eq!(frame[3], 255);
     }
 }
