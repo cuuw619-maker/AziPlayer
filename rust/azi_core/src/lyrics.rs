@@ -13,6 +13,8 @@ pub struct LyricWord {
     pub end_ms: i64,
     #[serde(default = "default_true")]
     pub space_before: bool,
+    #[serde(default)]
+    pub is_background: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,6 +24,143 @@ pub struct LyricLine {
     pub end_ms: i64,
     pub text: String,
     pub words: Vec<LyricWord>,
+    #[serde(default)]
+    pub is_background: bool,
+}
+
+fn is_pure_background_line(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with('(') && t.ends_with(')') && t.len() >= 3
+}
+
+/// Marks words enclosed in `(...)` as background/off-stage vocals (`is_background = true`)
+/// so the UI can render them smaller and softer while keeping parallel timing intact.
+fn annotate_background_words(words: &mut [LyricWord]) {
+    let mut depth = 0i32;
+    for w in words.iter_mut() {
+        let mut open_count = 0i32;
+        let mut close_count = 0i32;
+        for ch in w.text.chars() {
+            if ch == '(' {
+                open_count += 1;
+            } else if ch == ')' {
+                close_count += 1;
+            }
+        }
+        let was_in = depth > 0 || open_count > 0;
+        w.is_background = was_in;
+        depth = (depth + open_count - close_count).max(0);
+    }
+}
+
+/// Finds the byte index of the next NetEase YRC `(startMs,durMs...)` timing marker,
+/// ignoring ordinary parenthesized background vocals such as `(oh)` or `(yeah)`.
+fn find_next_yrc_marker(body: &str, from: usize) -> Option<usize> {
+    let mut cursor = from;
+    while cursor < body.len() {
+        let rel = body[cursor..].find('(')?;
+        let open = cursor + rel;
+        let close = body[open + 1..].find(')').map(|r| open + 1 + r)?;
+        let meta = &body[open + 1..close];
+        let mut parts = meta.split(',');
+        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
+            if a.trim().parse::<i64>().is_ok() && b.trim().parse::<i64>().is_ok() {
+                return Some(open);
+            }
+        }
+        cursor = open + 1;
+    }
+    None
+}
+
+/// Parses NetEase YRC word-level karaoke format: `[startMs,durationMs](wordStart,wordDur,0)text...`
+fn try_parse_netease_yrc(raw: &str) -> Option<ParsedLyrics> {
+    let mut lines_out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('[') {
+            continue;
+        }
+        let Some(close_bracket) = trimmed.find(']') else {
+            continue;
+        };
+        let header = &trimmed[1..close_bracket];
+        let mut h_parts = header.split(',');
+        let (Some(start_str), Some(dur_str)) = (h_parts.next(), h_parts.next()) else {
+            continue;
+        };
+        if h_parts.next().is_some() {
+            continue;
+        }
+        let (Ok(line_start), Ok(line_dur)) = (start_str.trim().parse::<i64>(), dur_str.trim().parse::<i64>()) else {
+            continue;
+        };
+        let body = &trimmed[close_bracket + 1..];
+        if !body.contains('(') || !body.contains(')') {
+            continue;
+        }
+
+        let mut words = Vec::new();
+        let mut pos = 0usize;
+        let bytes = body.as_bytes();
+        while pos < bytes.len() {
+            let Some(rel_open) = body[pos..].find('(') else {
+                break;
+            };
+            let open_idx = pos + rel_open;
+            let Some(rel_close) = body[open_idx + 1..].find(')') else {
+                break;
+            };
+            let close_idx = open_idx + 1 + rel_close;
+            let meta = &body[open_idx + 1..close_idx];
+            let m_parts: Vec<&str> = meta.split(',').collect();
+            if m_parts.len() < 2 {
+                pos = close_idx + 1;
+                continue;
+            }
+            let (Ok(w_start), Ok(w_dur)) = (m_parts[0].trim().parse::<i64>(), m_parts[1].trim().parse::<i64>()) else {
+                pos = close_idx + 1;
+                continue;
+            };
+            let text_start = close_idx + 1;
+            let text_end = find_next_yrc_marker(body, text_start).unwrap_or(body.len());
+            let raw_tok = &body[text_start..text_end];
+            let had_leading_ws = raw_tok.chars().next().map(|c| c.is_whitespace()).unwrap_or(false);
+            let tok_trimmed = raw_tok.trim();
+            if !tok_trimmed.is_empty() {
+                words.push(LyricWord {
+                    text: tok_trimmed.to_string(),
+                    start_ms: w_start.max(0),
+                    end_ms: (w_start + w_dur.max(60)).max(w_start.max(0) + 60),
+                    space_before: if words.is_empty() { false } else { had_leading_ws },
+                    is_background: false,
+                });
+            }
+            pos = text_end;
+        }
+        if words.is_empty() {
+            continue;
+        }
+        annotate_background_words(&mut words);
+        let text = join_words_text(&words);
+        let is_bg = is_pure_background_line(&text);
+        let end_ms = words.iter().map(|w| w.end_ms).max().unwrap_or(line_start + line_dur.max(300));
+        lines_out.push(LyricLine {
+            start_ms: line_start.max(0),
+            end_ms: end_ms.max(line_start + line_dur.max(300)),
+            text,
+            words,
+            is_background: is_bg,
+        });
+    }
+    if lines_out.is_empty() {
+        return None;
+    }
+    lines_out.sort_by_key(|l| l.start_ms);
+    Some(ParsedLyrics {
+        mode: "karaoke".to_string(),
+        lines: lines_out,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -252,6 +391,7 @@ fn parse_enhanced_word_tokens(
                 start_ms: ws,
                 end_ms: we,
                 space_before: if w_idx == 0 { seg_space_before } else { true },
+                is_background: false,
             });
         }
     }
@@ -259,6 +399,7 @@ fn parse_enhanced_word_tokens(
     if words.is_empty() {
         None
     } else {
+        annotate_background_words(&mut words);
         Some(words)
     }
 }
@@ -491,10 +632,12 @@ fn parse_json_lines_array(arr: &[Value], track_duration_ms: i64) -> Option<Parse
                         start_ms: ws.max(0),
                         end_ms: we.max(ws.max(0) + 50),
                         space_before: sb,
+                        is_background: false,
                     });
                 }
             }
             if !words.is_empty() {
+                annotate_background_words(&mut words);
                 has_karaoke = true;
             }
         }
@@ -508,14 +651,16 @@ fn parse_json_lines_array(arr: &[Value], track_duration_ms: i64) -> Option<Parse
             continue;
         }
         let end_ms = end_ms_opt
-            .or_else(|| words.last().map(|w| w.end_ms))
+            .or_else(|| words.iter().map(|w| w.end_ms).max())
             .unwrap_or(start_ms + 3_200)
             .max(start_ms + 250);
+        let is_bg = is_pure_background_line(&text);
         lines.push(LyricLine {
             start_ms: start_ms.max(0),
             end_ms: end_ms.min(track_duration_ms.max(end_ms)),
             text,
             words,
+            is_background: is_bg,
         });
     }
 
@@ -593,21 +738,25 @@ fn try_parse_srt_or_vtt(raw: &str) -> Option<ParsedLyrics> {
                         }
                         let text = join_words_text(&words);
                         if !text.trim().is_empty() {
+                            let is_bg = is_pure_background_line(&text);
                             lines_out.push(LyricLine {
                                 start_ms: safe_start,
                                 end_ms: safe_end,
                                 text,
                                 words,
+                                is_background: is_bg,
                             });
                         }
                     } else {
                         let cleaned = strip_markup_tags(&raw_body);
                         if !cleaned.is_empty() {
+                            let is_bg = is_pure_background_line(&cleaned);
                             lines_out.push(LyricLine {
                                 start_ms: safe_start,
                                 end_ms: safe_end,
                                 text: cleaned,
                                 words: Vec::new(),
+                                is_background: is_bg,
                             });
                         }
                     }
@@ -659,6 +808,11 @@ fn parse_synclrc_lyrics_depth(
     // 2. SRT / WebVTT cue format
     if let Some(cue_parsed) = try_parse_srt_or_vtt(&normalized_raw) {
         return cue_parsed;
+    }
+
+    // 2b. NetEase YRC word-level karaoke format
+    if let Some(yrc_parsed) = try_parse_netease_yrc(&normalized_raw) {
+        return yrc_parsed;
     }
 
     // 3. Enhanced LRC / Syllable LRC / Standard LRC
@@ -728,11 +882,13 @@ fn parse_synclrc_lyrics_depth(
                     (Vec::new(), line_end)
                 }
             };
+            let is_bg = is_pure_background_line(&text);
             lines.push(LyricLine {
                 start_ms,
                 end_ms,
                 text,
                 words,
+                is_background: is_bg,
             });
         }
         return ParsedLyrics {
@@ -769,11 +925,13 @@ fn parse_synclrc_lyrics_depth(
         if cleaned.is_empty() {
             continue;
         }
+        let is_bg = is_pure_background_line(&cleaned);
         lines.push(LyricLine {
             start_ms: 0,
             end_ms: 0,
             text: cleaned,
             words: Vec::new(),
+            is_background: is_bg,
         });
     }
     ParsedLyrics {

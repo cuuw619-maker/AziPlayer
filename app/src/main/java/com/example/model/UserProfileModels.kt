@@ -86,6 +86,42 @@ object BadgeCatalog {
             title = "Автор",
             description = "Создатель музыкального контента и обложек.",
             iconKey = "spark"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "co_author",
+            title = "Соавтор",
+            description = "Участвовал в создании, идеях или развитии Azi Player.",
+            iconKey = "co_author"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "first_user",
+            title = "Первый пользователь",
+            description = "Один из самых первых слушателей раннего релиза Azi Player.",
+            iconKey = "first_user"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "beta_tester",
+            title = "Тестировщик",
+            description = "Помогает находить ошибки и проверять новые версии приложения.",
+            iconKey = "bug_shield"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "lyricist",
+            title = "Автор текстов",
+            description = "Добавляет и выверяет точные синхронизированные тексты песен.",
+            iconKey = "lyrics"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "supporter",
+            title = "Поддержка",
+            description = "Особая благодарность за помощь сообществу и обратную связь.",
+            iconKey = "heart_ring"
+        ),
+        BadgeCatalogEntry(
+            badgeId = "meloman",
+            title = "Меломан",
+            description = "Собрал яркую коллекцию жанров и открывает новые треки.",
+            iconKey = "music_note"
         )
     )
 

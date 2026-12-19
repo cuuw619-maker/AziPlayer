@@ -30,8 +30,29 @@ class MainActivity : FlutterActivity() {
             activity = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger,
             textureRegistry = flutterEngine.renderer,
-            onLaunchMediaPicker = ::launchSystemMediaPicker
+            onLaunchMediaPicker = ::launchSystemMediaPicker,
+            onLaunchScreenCapture = ::launchScreenCaptureIntent
         )
+        intent?.data?.let { uri ->
+            bridge?.onSpotifyRedirectUri(uri)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { uri ->
+            bridge?.onSpotifyRedirectUri(uri)
+        }
+    }
+
+    private fun launchScreenCaptureIntent(captureIntent: Intent) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(captureIntent, REQ_SCREEN_CAPTURE)
+        }.onFailure {
+            bridge?.onScreenCaptureResult(RESULT_CANCELED, null)
+        }
     }
 
     private fun launchSystemMediaPicker(target: String, allowVideo: Boolean) {
@@ -96,6 +117,8 @@ class MainActivity : FlutterActivity() {
             if (target != null) {
                 bridge?.onProfileMediaPicked(target, uri)
             }
+        } else if (requestCode == REQ_SCREEN_CAPTURE) {
+            bridge?.onScreenCaptureResult(resultCode, data)
         }
     }
 
@@ -156,5 +179,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_PICK_PROFILE_MEDIA = 4092
+        private const val REQ_SCREEN_CAPTURE = 4094
     }
 }

@@ -28,6 +28,7 @@ class AziPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        activePlayer = player
         currentAudioSessionId = player.audioSessionId
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -58,6 +59,7 @@ class AziPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         currentAudioSessionId = 0
+        activePlayer = null
         mediaSession?.run {
             player.release()
             release()
@@ -69,5 +71,14 @@ class AziPlaybackService : MediaSessionService() {
     companion object {
         @Volatile
         var currentAudioSessionId: Int = 0
+
+        @Volatile
+        private var activePlayer: ExoPlayer? = null
+
+        fun applySkipSilence(enabled: Boolean) {
+            runCatching {
+                activePlayer?.skipSilenceEnabled = enabled
+            }
+        }
     }
 }

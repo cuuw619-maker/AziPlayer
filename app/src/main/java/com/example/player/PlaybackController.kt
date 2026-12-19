@@ -72,6 +72,25 @@ class PlaybackController(context: Context) {
 
     var onTrackStarted: ((String) -> Unit)? = null
     var onTrackTransitionForSleep: (() -> Boolean)? = null
+    @Volatile
+    var crossfadeSec: Int = 0
+    private var fadeJob: Job? = null
+
+    private fun runFadeIn(durationSec: Int) {
+        fadeJob?.cancel()
+        val steps = 16
+        val totalMs = (durationSec.coerceIn(1, 12) * 500L).coerceAtMost(3000L)
+        fadeJob = scope.launch {
+            for (i in 1..steps) {
+                val progress = i.toFloat() / steps.toFloat()
+                // Equal-power sin curve matching Rust compute_crossfade_gains
+                val gain = kotlin.math.sin(progress * Math.PI * 0.5).toFloat().coerceIn(0f, 1f)
+                setFadeVolume(gain)
+                delay((totalMs / steps).coerceAtLeast(16L))
+            }
+            setFadeVolume(1.0f)
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -90,6 +109,9 @@ class PlaybackController(context: Context) {
                 if (stoppedForSleep) {
                     controller?.pause()
                     return
+                }
+                if (crossfadeSec > 0) {
+                    runFadeIn(crossfadeSec)
                 }
             }
             if (!newId.isNullOrBlank() && newId != lastReportedTrackKey) {

@@ -10,27 +10,30 @@ import 'azi_studio_ui.dart';
 
 double _lerp(double a, double b, double t) => a + (b - a) * t;
 
-/// Smooth spring slide + fade route transition across Azi Player screens.
+/// Smooth spring slide + scale + fade route transition across Azi Player screens.
 class AziSlidePageRoute<T> extends PageRouteBuilder<T> {
   AziSlidePageRoute({required WidgetBuilder builder})
       : super(
-          transitionDuration: const Duration(milliseconds: 280),
-          reverseTransitionDuration: const Duration(milliseconds: 220),
+          transitionDuration: const Duration(milliseconds: 310),
+          reverseTransitionDuration: const Duration(milliseconds: 230),
           pageBuilder: (context, _, __) => builder(context),
           transitionsBuilder: (context, anim, secondaryAnim, child) {
             final curved = CurvedAnimation(
               parent: anim,
-              curve: Curves.easeOutCubic,
+              curve: Curves.easeOutQuart,
               reverseCurve: Curves.easeInCubic,
             );
             return FadeTransition(
               opacity: curved,
               child: SlideTransition(
                 position: Tween<Offset>(
-                  begin: const Offset(0.06, 0.0),
+                  begin: const Offset(0.055, 0.0),
                   end: Offset.zero,
                 ).animate(curved),
-                child: child,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+                  child: child,
+                ),
               ),
             );
           },
@@ -314,7 +317,7 @@ class _E2eeLockPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Inline icons next to user's name/nickname: verified checkmark + admin crown-shield + custom badges.
+/// Inline icons next to user's name/nickname: verified checkmark + admin crown-shield + tappable custom badges.
 class AziProfileInlineIcons extends StatelessWidget {
   const AziProfileInlineIcons({
     super.key,
@@ -322,23 +325,45 @@ class AziProfileInlineIcons extends StatelessWidget {
     required this.isAdmin,
     this.badgeDetails = const <BadgeDetail>[],
     this.iconSize = 18,
+    this.onInspectBadge,
   });
 
   final bool verified;
   final bool isAdmin;
   final List<BadgeDetail> badgeDetails;
   final double iconSize;
+  final void Function(BadgeDetail badge)? onInspectBadge;
 
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
     final extraBadges = badgeDetails
         .where((b) => b.badgeId != 'admin')
-        .take(3)
+        .take(4)
         .toList(growable: false);
+    final adminBadge =
+        badgeDetails.where((b) => b.badgeId == 'admin').firstOrNull;
     if (!verified && !isAdmin && extraBadges.isEmpty) {
       return const SizedBox.shrink();
     }
+    Widget wrapTap(Widget child, BadgeDetail? badge, String semantic) {
+      if (onInspectBadge == null || badge == null) {
+        return Semantics(label: semantic, child: child);
+      }
+      return Semantics(
+        button: true,
+        label: semantic,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onInspectBadge!(badge),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+            child: child,
+          ),
+        ),
+      );
+    }
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -348,17 +373,22 @@ class AziProfileInlineIcons extends StatelessWidget {
         ],
         if (isAdmin) ...<Widget>[
           const SizedBox(width: 4),
-          AziAdminShieldIcon(size: iconSize + 1),
+          wrapTap(
+            AziAdminShieldIcon(size: iconSize + 1),
+            adminBadge,
+            'Главный администратор',
+          ),
         ],
         for (final badge in extraBadges) ...<Widget>[
           const SizedBox(width: 4),
-          Semantics(
-            label: badge.title,
-            child: AziBadgeGlyph(
+          wrapTap(
+            AziBadgeGlyph(
               iconKey: badge.iconKey,
               size: iconSize - 2,
               color: colors.accent,
             ),
+            badge,
+            badge.title,
           ),
         ],
       ],
@@ -532,8 +562,8 @@ class AziReactionGlyph extends StatelessWidget {
             height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
-            cacheWidth: px,
-            cacheHeight: px,
+            cacheWidth: isGifBytes(match.mediaBytes) ? null : px,
+            cacheHeight: isGifBytes(match.mediaBytes) ? null : px,
           ),
         );
       }
@@ -958,6 +988,58 @@ class _BadgeGlyphPainter extends CustomPainter {
         canvas.drawCircle(const Offset(12, 12), 8.8, stroke);
         canvas.drawCircle(const Offset(12, 12), 4.8, stroke);
         canvas.drawCircle(const Offset(12, 12), 1.7, fill);
+        break;
+      case 'co_author':
+        canvas.drawCircle(const Offset(9, 8.2), 2.8, stroke);
+        canvas.drawCircle(const Offset(15.6, 9.2), 2.3, stroke);
+        final a1 = Path()
+          ..moveTo(4.2, 19.2)
+          ..quadraticBezierTo(9, 13.0, 13.8, 19.2);
+        final a2 = Path()
+          ..moveTo(13.8, 18.8)
+          ..quadraticBezierTo(16.6, 14.2, 19.8, 18.8);
+        canvas.drawPath(a1, stroke);
+        canvas.drawPath(a2, stroke);
+        break;
+      case 'first_user':
+        canvas.drawLine(const Offset(12, 4), const Offset(12, 19.5), stroke);
+        canvas.drawLine(const Offset(12, 4), const Offset(9.2, 7.0), stroke);
+        canvas.drawLine(const Offset(8, 19.5), const Offset(16, 19.5), stroke);
+        canvas.drawCircle(const Offset(12, 12), 9.0, stroke);
+        break;
+      case 'bug_shield':
+        final sh = Path()
+          ..moveTo(12, 2.8)
+          ..lineTo(19.2, 5.8)
+          ..lineTo(19.2, 11.4)
+          ..quadraticBezierTo(19.2, 17.5, 12, 21.2)
+          ..quadraticBezierTo(4.8, 17.5, 4.8, 11.4)
+          ..lineTo(4.8, 5.8)
+          ..close();
+        canvas.drawPath(sh, stroke);
+        canvas.drawCircle(const Offset(12, 11.8), 2.8, fill);
+        break;
+      case 'lyrics':
+        canvas.drawLine(const Offset(5.5, 7.5), const Offset(18.5, 7.5), stroke);
+        canvas.drawLine(const Offset(5.5, 12.0), const Offset(15.5, 12.0), stroke);
+        canvas.drawLine(const Offset(5.5, 16.5), const Offset(11.5, 16.5), stroke);
+        canvas.drawCircle(const Offset(17.5, 16.5), 2.0, fill);
+        break;
+      case 'heart_ring':
+        final heart = Path()
+          ..moveTo(12, 17.4)
+          ..cubicTo(6.2, 13.4, 5.2, 8.6, 8.6, 7.6)
+          ..cubicTo(10.4, 7.1, 11.4, 8.4, 12, 9.6)
+          ..cubicTo(12.6, 8.4, 13.6, 7.1, 15.4, 7.6)
+          ..cubicTo(18.8, 8.6, 17.8, 13.4, 12, 17.4)
+          ..close();
+        canvas.drawPath(heart, fill);
+        canvas.drawCircle(const Offset(12, 12), 9.2, stroke);
+        break;
+      case 'music_note':
+        canvas.drawLine(const Offset(14.5, 5), const Offset(14.5, 16.2), stroke);
+        canvas.drawLine(const Offset(14.5, 5), const Offset(19.2, 7.2), stroke);
+        canvas.drawCircle(const Offset(11.4, 16.4), 3.1, fill);
         break;
       default:
         final medal = Path()

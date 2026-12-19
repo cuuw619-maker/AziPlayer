@@ -24,19 +24,27 @@ data class UserPrefs(
         val SUPPORTED_PALETTES = setOf(
             "platinum",
             "champagne",
-            "amber",
-            "crimson",
-            "fuchsia",
-            "lavender",
-            "cobalt",
-            "azure",
+            "rosewood",
+            "indigo",
+            "slate",
+            "sage",
             "emerald",
-            "mint"
+            // Legacy compatibility ids
+            "crimson",
+            "cobalt",
+            "amber",
+            "graphite",
+            "plum"
         )
+        private val HEX_COLOR_REGEX = Regex("^#[0-9a-f]{6}$")
 
         fun normalizePalette(raw: String?): String {
             val clean = raw?.trim()?.lowercase().orEmpty()
-            return if (clean in SUPPORTED_PALETTES) clean else DEFAULT_ACCENT_PALETTE
+            return if (clean in SUPPORTED_PALETTES || HEX_COLOR_REGEX.matches(clean)) {
+                clean
+            } else {
+                DEFAULT_ACCENT_PALETTE
+            }
         }
     }
 }

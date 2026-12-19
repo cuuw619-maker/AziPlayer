@@ -70,6 +70,16 @@ class ProfileMediaProcessor(private val appContext: Context) {
 
     suspend fun processAvatar(uri: Uri): Result<ProcessedAvatar> = withContext(Dispatchers.IO) {
         runCatching {
+            val mime = appContext.contentResolver.getType(uri)?.lowercase().orEmpty()
+            val maybeGif = readRawIfGif(uri, mime, MAX_AVATAR_GIF_BYTES)
+            if (maybeGif != null) {
+                return@runCatching ProcessedAvatar(
+                    bytes = maybeGif,
+                    mimeType = "image/gif",
+                    width = AVATAR_MAX_DIM,
+                    height = AVATAR_MAX_DIM
+                )
+            }
             val bitmap = decodeScaledBitmap(uri, AVATAR_MAX_DIM)
                 ?: error("Не удалось открыть изображение для аватара.")
             try {
@@ -100,9 +110,59 @@ class ProfileMediaProcessor(private val appContext: Context) {
             if (mime.startsWith("video/")) {
                 processVideoBanner(uri)
             } else {
-                processPhotoBanner(uri)
+                val maybeGif = readRawIfGif(uri, mime, MAX_BANNER_GIF_BYTES)
+                if (maybeGif != null) {
+                    ProcessedBanner.Photo(
+                        bytes = maybeGif,
+                        mimeType = "image/gif",
+                        width = BANNER_PHOTO_MAX_WIDTH,
+                        height = BANNER_PHOTO_MAX_HEIGHT
+                    )
+                } else {
+                    processPhotoBanner(uri)
+                }
             }
         }
+    }
+
+    private fun readRawIfGif(uri: Uri, mime: String, maxBytes: Int): ByteArray? {
+        val raw = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes + 1) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+
+        val isGifHeader = raw != null && isGifMagic(raw)
+        if (mime == "image/gif" || isGifHeader) {
+            if (raw == null || raw.isEmpty()) {
+                error("GIF превышает допустимый размер (${maxBytes / 1000} КБ). Выберите более компактный GIF.")
+            }
+            if (raw.size > maxBytes) {
+                error("GIF превышает лимит ${maxBytes / 1000} КБ. Выберите более компактный файл.")
+            }
+            return raw
+        }
+        return null
+    }
+
+    private fun isGifMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < 6) return false
+        return bytes[0] == 'G'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == '8'.code.toByte() &&
+            (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+            bytes[5] == 'a'.code.toByte()
     }
 
     suspend fun processCustomEmoji(uri: Uri): Result<ProcessedEmoji> = withContext(Dispatchers.IO) {
@@ -529,7 +589,9 @@ class ProfileMediaProcessor(private val appContext: Context) {
         const val BANNER_PHOTO_MAX_WIDTH = 1280
         const val BANNER_PHOTO_MAX_HEIGHT = 540
         const val MAX_AVATAR_BYTES = 175_000
+        const val MAX_AVATAR_GIF_BYTES = 340_000
         const val MAX_BANNER_PHOTO_BYTES = 340_000
+        const val MAX_BANNER_GIF_BYTES = 800_000
         const val MAX_VIDEO_BYTES = 700_000L
         const val MAX_VIDEO_DURATION_MS = 5_000L
 

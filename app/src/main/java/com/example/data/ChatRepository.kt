@@ -209,8 +209,13 @@ class ChatRepository(
             val reqId = chatId
             val reqRef = db.collection("chatRequests").document(reqId)
             val existingReq = runCatching { reqRef.get().await() }.getOrNull()
-            if (existingReq != null && existingReq.exists() && existingReq.getString("status") == "pending") {
-                return Result.success(chatId)
+            if (existingReq != null && existingReq.exists()) {
+                val existingStatus = existingReq.getString("status")
+                if (existingStatus == "pending") {
+                    return Result.success(chatId)
+                }
+                // Clear old rejected/accepted request doc so set() runs as create under rules.
+                runCatching { reqRef.delete().await() }
             }
 
             reqRef.set(
@@ -1108,6 +1113,115 @@ class ChatRepository(
                     if (fsErr == null && error is CancellationException) throw error
                     emit(emptyList())
                 }
+        )
+    }
+
+    suspend fun sendEncryptedVideoFrame(
+        myUid: String,
+        peerUid: String,
+        call: VoiceCallRecord,
+        seq: Long,
+        jpegBytes: ByteArray
+    ): Result<Unit> {
+        return try {
+            val callId = call.callId.ifBlank { call.id }
+            val ourPriv = vault.loadPrivateKey(myUid) ?: return Result.failure(IllegalStateException("E2EE key missing"))
+            val ourPub = getOwnPublicKey(myUid) ?: AziNativeCore.derivePublicKey(ourPriv).orEmpty()
+            val peerPub = getPeerPublicKey(peerUid) ?: return Result.failure(IllegalStateException("Peer key missing"))
+            val callContext = "${call.chatId}_screen_$callId"
+            val jpegB64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+
+            val sealed = withContext(Dispatchers.Default) {
+                AziNativeCore.sealChatMessage(
+                    ourPrivB64 = ourPriv,
+                    peerPubB64 = peerPub,
+                    chatId = callContext,
+                    kind = "image",
+                    text = seq.toString(),
+                    mediaB64 = jpegB64,
+                    mediaMimeType = "image/jpeg",
+                    mediaDurationMs = 0L
+                )
+            }
+            if (!sealed.optBoolean("ok", false)) {
+                error(sealed.optString("error", "Screen frame encryption error"))
+            }
+
+            val ct = sealed.getString("ciphertextB64")
+            if (ct.length > 175_000) {
+                return Result.failure(IllegalStateException("Frame too large"))
+            }
+            val framesCol = db.collection("calls").document(callId).collection("videoFrames")
+            val frameRef = framesCol.document("latest_${myUid.take(12)}")
+            val participants = call.participantUids.ifEmpty { listOf(myUid, peerUid).sorted() }
+            frameRef.set(
+                mapOf(
+                    "frameId" to frameRef.id,
+                    "senderUid" to myUid,
+                    "participantUids" to participants,
+                    "seq" to seq,
+                    "ciphertextB64" to ct,
+                    "nonceB64" to sealed.getString("nonceB64"),
+                    "senderPubKeyB64" to sealed.optString("senderPubKeyB64").ifBlank { ourPub },
+                    "createdAtMs" to System.currentTimeMillis(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeIncomingVideoFrames(
+        myUid: String,
+        peerUid: String,
+        call: VoiceCallRecord
+    ): Flow<ByteArray?> = flow {
+        requireSignedInUser()
+        val callId = call.callId.ifBlank { call.id }
+        val ourPriv = vault.loadPrivateKey(myUid) ?: return@flow
+        val fallbackPeerPub = getPeerPublicKey(peerUid).orEmpty()
+        val callContext = "${call.chatId}_screen_$callId"
+        val query = db.collection("calls").document(callId).collection("videoFrames")
+            .whereArrayContains("participantUids", myUid)
+            .limit(4)
+
+        emitAll(
+            query.snapshots().map { snap ->
+                val peerPub = getPeerPublicKey(peerUid) ?: fallbackPeerPub
+                val remoteDoc = snap.documents
+                    .filter { it.getString("senderUid") != myUid }
+                    .maxByOrNull { it.getLong("seq") ?: 0L }
+                    ?: return@map null
+                val ct = remoteDoc.getString("ciphertextB64") ?: return@map null
+                val nonce = remoteDoc.getString("nonceB64") ?: return@map null
+                val sPub = remoteDoc.getString("senderPubKeyB64") ?: peerPub
+                val arr = JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("messageId", remoteDoc.id)
+                            put("senderUid", remoteDoc.getString("senderUid") ?: "")
+                            put("kind", "image")
+                            put("ciphertextB64", ct)
+                            put("nonceB64", nonce)
+                            put("senderPubKeyB64", sPub)
+                            put("createdAtMs", remoteDoc.getLong("createdAtMs") ?: 0L)
+                        }
+                    )
+                }
+                withContext(Dispatchers.Default) {
+                    val res = AziNativeCore.openChatMessagesBatch(ourPriv, peerPub, callContext, arr.toString())
+                    val msgs = res.optJSONArray("messages")
+                    val first = msgs?.optJSONObject(0)
+                    val b64 = first?.optString("mediaB64").orEmpty()
+                    if (b64.isNotEmpty()) {
+                        runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
+                    } else null
+                }
+            }
         )
     }
 }

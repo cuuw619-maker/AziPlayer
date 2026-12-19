@@ -81,10 +81,9 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
       animation: Listenable.merge(<Listenable>[_bridge, AziCrashShield.instance]),
       builder: (context, _) {
         final state = _bridge.state;
-        final accent = AziStudioAccent.fromId(state.accentPalette);
-        final themeData = AziStudioThemeData.build(
+        final themeData = AziStudioThemeData.buildFromRaw(
           isDark: state.darkTheme,
-          accentPalette: accent,
+          rawPalette: state.accentPalette,
         );
         final activeCrash = AziCrashShield.instance.activeReport;
         final generation = AziCrashShield.instance.resetGeneration;

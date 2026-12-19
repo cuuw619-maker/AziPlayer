@@ -44,7 +44,10 @@ pub fn smooth_bars(prev: &[f32], next: &[f32], attack: f32, decay: f32) -> Vec<f
     let dec = decay.clamp(0.02, 1.0);
     let mut out = Vec::with_capacity(len);
     for i in 0..len {
-        let target = next[i].clamp(0.0, 1.0);
+        let center = next[i].clamp(0.0, 1.0);
+        let left = if i > 0 { next[i - 1].clamp(0.0, 1.0) } else { center };
+        let right = if i + 1 < len { next[i + 1].clamp(0.0, 1.0) } else { center };
+        let target = (center * 0.72 + left * 0.14 + right * 0.14).clamp(0.0, 1.0);
         let current = prev.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
         let blended = if target >= current {
             current + (target - current) * atk
@@ -64,4 +67,11 @@ pub fn compute_energy(bars: &[f32]) -> f32 {
     let bass_avg: f32 = bars[..bass_count].iter().copied().sum::<f32>() / bass_count as f32;
     let total_avg: f32 = bars.iter().copied().sum::<f32>() / bars.len() as f32;
     (bass_avg * 0.65 + total_avg * 0.35).clamp(0.0, 1.0)
+}
+
+/// Equal-power crossfade gains `(outgoing_gain, incoming_gain)` for normalized progress `[0.0, 1.0]`.
+pub fn compute_crossfade_gains(progress: f32) -> (f32, f32) {
+    let t = progress.clamp(0.0, 1.0);
+    let angle = t * std::f32::consts::FRAC_PI_2;
+    (angle.cos().clamp(0.0, 1.0), angle.sin().clamp(0.0, 1.0))
 }

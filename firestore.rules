@@ -46,8 +46,14 @@ service cloud.firestore {
     }
 
     function isValidAccentPalette(value) {
-      return value is string &&
-             value in ['platinum', 'champagne', 'crimson', 'cobalt', 'emerald'];
+      return value is string && (
+               value in [
+                 'platinum', 'champagne', 'crimson', 'cobalt', 'emerald',
+                 'slate', 'sage', 'rosewood', 'amber', 'indigo', 'graphite', 'plum',
+                 'fuchsia', 'lavender', 'azure', 'mint'
+               ] ||
+               value.matches('^#[0-9a-fA-F]{6}$')
+             );
     }
 
     function isValidBannerKind(value) {
@@ -142,10 +148,10 @@ service cloud.firestore {
       return data.userId is string &&
              isValidId(data.userId) &&
              isValidBannerKind(data.bannerKind) &&
-             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 180000)) &&
-             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png'])) &&
-             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 720000)) &&
-             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'video/mp4'])) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 350000)) &&
+             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif'])) &&
+             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 820000)) &&
+             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif', 'video/mp4'])) &&
              (!('bannerWidth' in data) || (data.bannerWidth is int && data.bannerWidth >= 0 && data.bannerWidth <= 1920)) &&
              (!('bannerHeight' in data) || (data.bannerHeight is int && data.bannerHeight >= 0 && data.bannerHeight <= 1080)) &&
              (!('bannerDurationMs' in data) || (data.bannerDurationMs is int && data.bannerDurationMs >= 0 && data.bannerDurationMs <= 5500)) &&
@@ -160,12 +166,12 @@ service cloud.firestore {
              isValidId(data.userId) &&
              (!('requesterDisplayName' in data) || (data.requesterDisplayName is string && data.requesterDisplayName.size() <= 64)) &&
              (!('hasAvatar' in data) || data.hasAvatar is bool) &&
-             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 180000)) &&
-             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png'])) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 350000)) &&
+             (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif'])) &&
              (!('hasBanner' in data) || data.hasBanner is bool) &&
              (!('bannerKind' in data) || isValidBannerKind(data.bannerKind)) &&
-             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 720000)) &&
-             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'video/mp4'])) &&
+             (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 820000)) &&
+             (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif', 'video/mp4'])) &&
              (!('bannerWidth' in data) || (data.bannerWidth is int && data.bannerWidth >= 0 && data.bannerWidth <= 1920)) &&
              (!('bannerHeight' in data) || (data.bannerHeight is int && data.bannerHeight >= 0 && data.bannerHeight <= 1080)) &&
              (!('bannerDurationMs' in data) || (data.bannerDurationMs is int && data.bannerDurationMs >= 0 && data.bannerDurationMs <= 5500)) &&
@@ -292,7 +298,7 @@ service cloud.firestore {
     // 2. Discoverable Public Profiles (no PII)
     match /publicProfiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && request.query.limit <= 30;
+      allow list: if isChiefAdmin() || (isSignedIn() && request.query.limit <= 10);
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -578,7 +584,7 @@ service cloud.firestore {
     match /chatRequests/{requestId} {
       allow get: if isSignedIn() &&
                     isValidId(requestId) &&
-                    (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+                    (resource == null || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
 
       allow list: if isSignedIn() &&
                      (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid) &&
@@ -633,7 +639,7 @@ service cloud.firestore {
     match /chats/{chatId} {
       allow get: if isSignedIn() &&
                     isValidId(chatId) &&
-                    request.auth.uid in existing().participantUids;
+                    (resource == null || request.auth.uid in existing().participantUids);
 
       allow list: if isSignedIn() &&
                      request.auth.uid in existing().participantUids &&
@@ -859,7 +865,7 @@ service cloud.firestore {
     match /calls/{callId} {
       allow get: if isSignedIn() &&
                     isValidId(callId) &&
-                    request.auth.uid in existing().participantUids;
+                    (resource == null || request.auth.uid in existing().participantUids);
 
       allow list: if isSignedIn() &&
                      request.auth.uid in existing().participantUids &&
@@ -936,7 +942,7 @@ service cloud.firestore {
         allow get: if isSignedIn() &&
                       isValidId(callId) &&
                       isValidId(frameId) &&
-                      request.auth.uid in existing().participantUids;
+                      (resource == null || request.auth.uid in existing().participantUids);
 
         allow list: if isSignedIn() &&
                        isValidId(callId) &&
@@ -971,6 +977,78 @@ service cloud.firestore {
                          incoming().createdAt <= request.time;
 
         allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         request.auth.uid in existing().participantUids;
+      }
+
+      match /videoFrames/{frameId} {
+        allow get: if isSignedIn() &&
+                      isValidId(callId) &&
+                      isValidId(frameId) &&
+                      (resource == null || request.auth.uid in existing().participantUids);
+
+        allow list: if isSignedIn() &&
+                       isValidId(callId) &&
+                       request.auth.uid in existing().participantUids &&
+                       request.query.limit <= 10;
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         get(/databases/$(database)/documents/calls/$(callId)).data.status == 'active' &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().participantUids == get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().keys().hasAll(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().frameId == frameId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().seq is int &&
+                         incoming().seq >= 0 &&
+                         incoming().ciphertextB64 is string &&
+                         incoming().ciphertextB64.size() >= 1 &&
+                         incoming().ciphertextB64.size() <= 180000 &&
+                         incoming().nonceB64 is string &&
+                         incoming().nonceB64.size() >= 12 &&
+                         incoming().nonceB64.size() <= 64 &&
+                         incoming().senderPubKeyB64 is string &&
+                         incoming().senderPubKeyB64.size() >= 32 &&
+                         incoming().senderPubKeyB64.size() <= 128 &&
+                         incoming().createdAtMs is int &&
+                         incoming().createdAtMs >= 0 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+
+        allow update: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(frameId) &&
+                         existing().senderUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/calls/$(callId)) &&
+                         get(/databases/$(database)/documents/calls/$(callId)).data.status == 'active' &&
+                         request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.participantUids &&
+                         incoming().participantUids == existing().participantUids &&
+                         incoming().frameId == existing().frameId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['frameId', 'senderUid', 'participantUids', 'seq', 'ciphertextB64', 'nonceB64', 'senderPubKeyB64', 'createdAtMs', 'createdAt']) &&
+                         incoming().seq is int &&
+                         incoming().seq >= 0 &&
+                         incoming().ciphertextB64 is string &&
+                         incoming().ciphertextB64.size() >= 1 &&
+                         incoming().ciphertextB64.size() <= 180000 &&
+                         incoming().nonceB64 is string &&
+                         incoming().nonceB64.size() >= 12 &&
+                         incoming().nonceB64.size() <= 64 &&
+                         incoming().senderPubKeyB64 is string &&
+                         incoming().senderPubKeyB64.size() >= 32 &&
+                         incoming().senderPubKeyB64.size() <= 128 &&
+                         incoming().createdAtMs is int &&
+                         incoming().createdAtMs >= 0 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
 
         allow delete: if isSignedIn() &&
                          isValidId(callId) &&

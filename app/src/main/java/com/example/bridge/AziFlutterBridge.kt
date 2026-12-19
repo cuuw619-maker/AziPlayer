@@ -24,6 +24,8 @@ import com.example.auth.getFirebaseAuthOrNull
 import com.example.auth.isGoogleSignInConfigured
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
+import android.content.Intent
+import com.example.data.AppUpdateChecker
 import com.example.data.ArtworkPalette
 import com.example.data.AuthenticatedPrefsStore
 import com.example.data.ChatAudioPlayer
@@ -31,13 +33,18 @@ import com.example.data.ChatRepository
 import com.example.data.FriendCallManager
 import com.example.data.LocalAudioRepository
 import com.example.data.LocalGuestPrefsStore
+import com.example.data.OnlineMusicClient
+import com.example.data.OnlineTrackResult
 import com.example.data.PrefsStore
 import com.example.data.ProcessedBanner
 import com.example.data.ProfileMediaProcessor
+import com.example.data.ScreenShareManager
+import com.example.data.SpotifyAuthManager
 import com.example.data.SyncLrcClient
 import com.example.data.SyncLrcFetchResult
 import com.example.data.UserProfileRepository
 import com.example.data.VoiceNoteRecorder
+import java.io.File
 import com.example.model.AudioTrack
 import com.example.model.BadgeCatalog
 import com.example.model.ChatConversationRecord
@@ -91,7 +98,8 @@ class AziFlutterBridge(
     private val activity: Activity,
     messenger: BinaryMessenger,
     textureRegistry: TextureRegistry,
-    private val onLaunchMediaPicker: (target: String, allowVideo: Boolean) -> Unit
+    private val onLaunchMediaPicker: (target: String, allowVideo: Boolean) -> Unit,
+    private val onLaunchScreenCapture: (Intent) -> Unit = {}
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     private val appContext = activity.applicationContext
@@ -99,15 +107,28 @@ class AziFlutterBridge(
         SupervisorJob() + Dispatchers.Main.immediate + CrashShield.coroutineExceptionHandler
     )
     private val audioRepository = LocalAudioRepository(appContext)
-    private val playbackController = PlaybackController(appContext)
-    private val audioEffects = AziAudioEffectsManager(appContext)
+    private val playbackController = PlaybackController(appContext).apply {
+        crossfadeSec = 0
+    }
+    private val audioEffects = AziAudioEffectsManager(appContext).also { fx ->
+        playbackController.crossfadeSec = fx.crossfadeSec
+        AziPlaybackService.applySkipSilence(fx.skipSilenceEnabled)
+    }
     private val mediaProcessor = ProfileMediaProcessor(appContext)
-    private val syncLrcClient = SyncLrcClient()
+    private val syncLrcClient = SyncLrcClient(File(appContext.filesDir, "lyrics_cache"))
+    private val updateChecker = AppUpdateChecker(appContext)
+    private val onlineMusicClient = OnlineMusicClient(appContext)
+    private val spotifyAuth = SpotifyAuthManager(appContext)
     private val voiceRecorder = VoiceNoteRecorder(appContext)
     private val chatAudioPlayer = ChatAudioPlayer(appContext)
     private val friendCallManager = FriendCallManager(appContext)
     private val videoBannerManager = VideoBannerTextureManager(appContext, textureRegistry)
     private val credentialManager = CredentialManager.create(activity)
+    private var onlineTracksCache: List<OnlineTrackResult> = emptyList()
+    @Volatile private var remoteScreenFrameBytes: ByteArray? = null
+    @Volatile private var remoteScreenActive: Boolean = false
+    @Volatile private var localScreenSharing: Boolean = false
+    private var screenShareManager: ScreenShareManager? = null
     private val auth: FirebaseAuth? = getFirebaseAuthOrNull(appContext)
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -2184,6 +2205,196 @@ class AziFlutterBridge(
                 emitState()
                 result.success(audioEffects.shaderMode)
             }
+            // === Audio DSP & Features Lab ===
+            "setLoudnessNormEnabled" -> {
+                audioEffects.setLoudnessNormEnabled(call.argument<Boolean>("enabled") ?: false)
+                emitState()
+                result.success(audioEffects.loudnessNormEnabled)
+            }
+            "setSkipSilenceEnabled" -> {
+                audioEffects.setSkipSilenceEnabled(call.argument<Boolean>("enabled") ?: false)
+                emitState()
+                result.success(audioEffects.skipSilenceEnabled)
+            }
+            "setCrossfadeSec" -> {
+                val sec = (call.argument<Number>("sec"))?.toInt() ?: 0
+                audioEffects.setCrossfadeSec(sec)
+                playbackController.crossfadeSec = audioEffects.crossfadeSec
+                emitState()
+                result.success(audioEffects.crossfadeSec)
+            }
+            "setVirtualizerStrength" -> {
+                val s = (call.argument<Number>("strength"))?.toInt() ?: 0
+                audioEffects.setVirtualizerStrength(s)
+                emitState()
+                result.success(audioEffects.virtualizerStrength)
+            }
+            "setReverbPreset" -> {
+                val p = (call.argument<Number>("preset"))?.toInt() ?: 0
+                audioEffects.setReverbPreset(p)
+                emitState()
+                result.success(audioEffects.reverbPreset)
+            }
+            "setSleepFadeSec" -> {
+                val s = (call.argument<Number>("sec"))?.toInt() ?: 10
+                audioEffects.setSleepFadeSec(s)
+                emitState()
+                result.success(audioEffects.sleepFadeSec)
+            }
+            "setVisualizerEnabled" -> {
+                audioEffects.setVisualizerEnabled(call.argument<Boolean>("enabled") ?: true)
+                emitState()
+                result.success(audioEffects.visualizerEnabled)
+            }
+            "setReactiveCoverEnabled" -> {
+                audioEffects.setReactiveCoverEnabled(call.argument<Boolean>("enabled") ?: true)
+                emitState()
+                result.success(audioEffects.reactiveCoverEnabled)
+            }
+            "setLyricsOffsetMs" -> {
+                val ms = (call.argument<Number>("offsetMs"))?.toInt() ?: 0
+                audioEffects.setLyricsOffsetMs(ms)
+                emitState()
+                result.success(audioEffects.lyricsOffsetMs)
+            }
+            "setLyricsFontScale" -> {
+                val scale = (call.argument<Number>("scale"))?.toFloat() ?: 1.0f
+                audioEffects.setLyricsFontScale(scale)
+                emitState()
+                result.success(audioEffects.lyricsFontScale.toDouble())
+            }
+            "clearLyricsCache" -> {
+                lyricsMemoryCache.evictAll()
+                syncLrcClient.clearCache()
+                emitState()
+                result.success(true)
+            }
+            // === GitHub Releases Updater (0.3 alpha) ===
+            "setGithubReleasesRepo" -> {
+                val repo = call.argument<String>("repo").orEmpty()
+                updateChecker.setConfiguredRepo(repo)
+                emitState()
+                result.success(updateChecker.getConfiguredRepo())
+            }
+            "checkForUpdates" -> {
+                scope.launch {
+                    val info = updateChecker.checkForUpdates()
+                    result.success(info?.toBridgeMap())
+                }
+            }
+            "downloadUpdateApk" -> {
+                val url = call.argument<String>("url").orEmpty()
+                val version = call.argument<String>("version").orEmpty().ifBlank { "update" }
+                val started = updateChecker.downloadApk(url, version)
+                result.success(started)
+            }
+            // === Online Music (Audius + Jamendo) ===
+            "setJamendoClientId" -> {
+                onlineMusicClient.setJamendoClientId(call.argument<String>("clientId").orEmpty())
+                emitState()
+                result.success(onlineMusicClient.isJamendoConfigured())
+            }
+            "fetchOnlineTrending" -> {
+                scope.launch {
+                    val list = onlineMusicClient.getTrending(25)
+                    onlineTracksCache = list
+                    result.success(list.map { it.toBridgeMap() })
+                }
+            }
+            "searchOnlineTracks" -> {
+                val q = call.argument<String>("query").orEmpty()
+                scope.launch {
+                    val list = onlineMusicClient.search(q, 25)
+                    onlineTracksCache = list
+                    result.success(list.map { it.toBridgeMap() })
+                }
+            }
+            "playOnlineTrack" -> {
+                val onlineId = call.argument<String>("onlineId").orEmpty()
+                val source = call.argument<String>("source").orEmpty()
+                val idx = onlineTracksCache.indexOfFirst { it.trackId == onlineId && (source.isEmpty() || it.source == source) }
+                if (idx >= 0) {
+                    val queue = onlineTracksCache.map { it.toAudioTrack() }
+                    queue.forEach { trackByKey[it.trackKey] = it }
+                    playbackController.playQueue(queue, idx, 0L, autoPlay = true)
+                    emitState()
+                    result.success(true)
+                } else {
+                    val directUrl = call.argument<String>("streamUrl").orEmpty()
+                    if (directUrl.startsWith("https://")) {
+                        val single = AudioTrack(
+                            id = -kotlin.math.abs(directUrl.hashCode().toLong()).coerceAtLeast(1L),
+                            contentUri = directUrl,
+                            title = call.argument<String>("title").orEmpty().ifBlank { "Онлайн-трек" },
+                            artist = call.argument<String>("artist").orEmpty().ifBlank { "Azi Stream" },
+                            album = call.argument<String>("album").orEmpty(),
+                            durationMs = (call.argument<Number>("durationMs"))?.toLong() ?: 0L,
+                            albumArtUri = call.argument<String>("albumArtUri"),
+                            mimeType = "audio/mpeg",
+                            bitrateKbps = 256
+                        )
+                        trackByKey[single.trackKey] = single
+                        playbackController.playQueue(listOf(single), 0, 0L, autoPlay = true)
+                        emitState()
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                }
+            }
+            // === Spotify Web API OAuth2 PKCE ===
+            "setSpotifyClientId" -> {
+                spotifyAuth.setClientId(call.argument<String>("clientId").orEmpty())
+                emitState()
+                result.success(spotifyAuth.isConfigured())
+            }
+            "spotifyLogin" -> {
+                val intent = spotifyAuth.buildAuthIntent()
+                if (intent != null) {
+                    runCatching { activity.startActivity(intent) }
+                    result.success(true)
+                } else {
+                    result.success(false)
+                }
+            }
+            "spotifyDisconnect" -> {
+                spotifyAuth.disconnect()
+                emitState()
+                result.success(true)
+            }
+            "getSpotifyPlaylists" -> {
+                scope.launch {
+                    val list = spotifyAuth.getPlaylists()
+                    result.success(list.map { it.toBridgeMap() })
+                }
+            }
+            "getSpotifyPlaylistTracks" -> {
+                val pid = call.argument<String>("playlistId").orEmpty()
+                scope.launch {
+                    val list = spotifyAuth.getPlaylistTracks(pid)
+                    result.success(list.map { it.toBridgeMap() })
+                }
+            }
+            // === Real MediaProjection Screen Sharing ===
+            "startScreenShare" -> {
+                val mgr = ensureScreenShareManager()
+                val captureIntent = mgr?.createCaptureIntent()
+                if (captureIntent != null && activeCallRecord != null) {
+                    onLaunchScreenCapture(captureIntent)
+                    result.success(true)
+                } else {
+                    result.success(false)
+                }
+            }
+            "stopScreenShare" -> {
+                screenShareManager?.stopSharing()
+                localScreenSharing = false
+                emitState()
+                result.success(true)
+            }
+            "getRemoteScreenFrame" -> {
+                result.success(remoteScreenFrameBytes)
+            }
             "getWgslStatus" -> {
                 result.success(AziNativeCore.getWgslStatusJson())
             }
@@ -2632,6 +2843,26 @@ class AziFlutterBridge(
             "eqBandsDb" to audioEffects.eqBandsDb,
             "bassBoostStrength" to audioEffects.bassBoostStrength,
             "audioFxSupported" to audioEffects.audioFxSupported,
+            "loudnessNormEnabled" to audioEffects.loudnessNormEnabled,
+            "skipSilenceEnabled" to audioEffects.skipSilenceEnabled,
+            "crossfadeSec" to audioEffects.crossfadeSec,
+            "virtualizerStrength" to audioEffects.virtualizerStrength,
+            "reverbPreset" to audioEffects.reverbPreset,
+            "sleepFadeSec" to audioEffects.sleepFadeSec,
+            "visualizerEnabled" to audioEffects.visualizerEnabled,
+            "reactiveCoverEnabled" to audioEffects.reactiveCoverEnabled,
+            "lyricsOffsetMs" to audioEffects.lyricsOffsetMs,
+            "lyricsFontScale" to audioEffects.lyricsFontScale.toDouble(),
+            "lyricsCacheBytes" to syncLrcClient.getCacheSizeBytes(),
+            "appVersion" to updateChecker.getCurrentVersionName(),
+            "appVersionCode" to updateChecker.getCurrentVersionCode(),
+            "githubRepo" to updateChecker.getConfiguredRepo(),
+            "spotifyConnected" to spotifyAuth.isConnected(),
+            "spotifyDisplayName" to spotifyAuth.getDisplayName(),
+            "spotifyConfigured" to spotifyAuth.isConfigured(),
+            "jamendoConfigured" to onlineMusicClient.isJamendoConfigured(),
+            "callScreenSharing" to localScreenSharing,
+            "remoteScreenActive" to remoteScreenActive,
             "sleepTimerRemainingSec" to sleepTimerRemainingSec,
             "sleepTimerEndOfTrack" to sleepTimerEndOfTrack,
             "trackStats" to audioEffects.trackStatsToBridgeMap(),
@@ -2783,6 +3014,40 @@ class AziFlutterBridge(
                 }
             }
         }
+        ensureScreenShareManager()?.observeRemoteFrames(myUid, peerUid, call)
+    }
+
+    private fun ensureScreenShareManager(): ScreenShareManager? {
+        val cRepo = chatRepo ?: return null
+        val existing = screenShareManager
+        if (existing != null) return existing
+        return ScreenShareManager(appContext, cRepo) { sharing, remoteBytes, rActive ->
+            localScreenSharing = sharing
+            remoteScreenFrameBytes = remoteBytes
+            remoteScreenActive = rActive
+            Handler(Looper.getMainLooper()).post { emitState() }
+        }.also { screenShareManager = it }
+    }
+
+    fun onScreenCaptureResult(resultCode: Int, data: Intent?) {
+        val myUid = currentUid ?: return
+        val call = activeCallRecord ?: return
+        val peerUid = if (call.callerUid == myUid) call.calleeUid else call.callerUid
+        if (data == null) {
+            localScreenSharing = false
+            emitState()
+            return
+        }
+        val started = ensureScreenShareManager()?.startSharing(resultCode, data, myUid, peerUid, call) ?: false
+        localScreenSharing = started
+        emitState()
+    }
+
+    fun onSpotifyRedirectUri(uri: Uri) {
+        scope.launch {
+            val ok = spotifyAuth.handleRedirectUri(uri)
+            if (ok) emitState()
+        }
     }
 
     private fun stopCallEngine() {
@@ -2791,6 +3056,11 @@ class AziFlutterBridge(
         callFramesJob = null
         callTimerJob?.cancel()
         callTimerJob = null
+        screenShareManager?.stopSharing()
+        screenShareManager?.stopRemoteObserver()
+        localScreenSharing = false
+        remoteScreenActive = false
+        remoteScreenFrameBytes = null
         friendCallManager.stop()
         callDurationSec = 0
     }
@@ -2806,8 +3076,9 @@ class AziFlutterBridge(
                 val remMs = sleepTimerEndMs - System.currentTimeMillis()
                 val remSec = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(0)
                 sleepTimerRemainingSec = remSec
-                if (remSec in 1..10) {
-                    playbackController.setFadeVolume(remSec / 10.0f)
+                val fadeSec = audioEffects.sleepFadeSec.coerceIn(5, 30)
+                if (remSec in 1..fadeSec) {
+                    playbackController.setFadeVolume(remSec.toFloat() / fadeSec.toFloat())
                 }
                 emitState()
                 if (remSec <= 0) {
@@ -2837,6 +3108,7 @@ class AziFlutterBridge(
         clearSleepTimerInternal(restoreVolume = false)
         audioEffects.releaseEffects()
         videoBannerManager.releaseAll()
+        screenShareManager?.release()
         stopCallEngine()
         chatAudioPlayer.stop()
         voiceRecorder.cancelRecording()

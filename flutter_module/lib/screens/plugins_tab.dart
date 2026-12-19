@@ -271,19 +271,20 @@ class _PluginsTabState extends State<PluginsTab> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    Row(
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
                       children: <Widget>[
-                        Expanded(
-                          child: AziButton(
-                            label: 'Создать плагин',
-                            icon: AziIconKind.plus,
-                            expanded: true,
-                            onPressed: _openCreateEditor,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
                         AziButton(
-                          label: safeMode ? 'Выйти из Safe' : 'Safe Mode',
+                          label: 'Создать плагин',
+                          icon: AziIconKind.plus,
+                          compact: true,
+                          onPressed: _openCreateEditor,
+                        ),
+                        AziButton(
+                          label: safeMode
+                              ? 'Выключить безопасный режим'
+                              : 'Безопасный режим',
                           icon: AziIconKind.shield,
                           variant: safeMode
                               ? AziButtonVariant.primary
@@ -295,7 +296,9 @@ class _PluginsTabState extends State<PluginsTab> {
                               _setStatus('Безопасный режим отключён.');
                             } else {
                               await widget.bridge.disableAllPlugins();
-                              _setStatus('Все плагины отключены (Безопасный режим).');
+                              _setStatus(
+                                'Все плагины отключены (Безопасный режим).',
+                              );
                             }
                           },
                         ),

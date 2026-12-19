@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:azi_flutter_module/bridge/azi_bridge.dart';
 import 'package:azi_flutter_module/main.dart';
 import 'package:azi_flutter_module/services/azi_crash_shield.dart';
+import 'package:azi_flutter_module/theme/azi_studio_theme.dart';
 import 'package:azi_flutter_module/theme/azi_theme.dart';
 
 void main() {
@@ -111,18 +112,22 @@ void main() {
     expect(state.favoriteTrackKeys.contains('10'), isTrue);
   });
 
-  test('AziAccentPalette maps all 10 palette ids and falls back to platinum', () {
-    expect(AziAccentPalette.values.length, 10);
+  test('AziAccentPalette maps 7 muted presets and legacy ids with platinum fallback', () {
+    expect(AziAccentPalette.values.length, 7);
     expect(AziAccentPalette.fromId('platinum'), AziAccentPalette.platinum);
     expect(AziAccentPalette.fromId('champagne'), AziAccentPalette.champagne);
-    expect(AziAccentPalette.fromId('amber'), AziAccentPalette.amber);
-    expect(AziAccentPalette.fromId('crimson'), AziAccentPalette.crimson);
-    expect(AziAccentPalette.fromId('fuchsia'), AziAccentPalette.fuchsia);
-    expect(AziAccentPalette.fromId('lavender'), AziAccentPalette.lavender);
-    expect(AziAccentPalette.fromId('cobalt'), AziAccentPalette.cobalt);
-    expect(AziAccentPalette.fromId('azure'), AziAccentPalette.azure);
+    expect(AziAccentPalette.fromId('rosewood'), AziAccentPalette.rosewood);
+    expect(AziAccentPalette.fromId('indigo'), AziAccentPalette.indigo);
+    expect(AziAccentPalette.fromId('slate'), AziAccentPalette.slate);
+    expect(AziAccentPalette.fromId('sage'), AziAccentPalette.sage);
     expect(AziAccentPalette.fromId('emerald'), AziAccentPalette.emerald);
-    expect(AziAccentPalette.fromId('mint'), AziAccentPalette.mint);
+    expect(AziAccentPalette.fromId('amber'), AziAccentPalette.champagne);
+    expect(AziAccentPalette.fromId('crimson'), AziAccentPalette.rosewood);
+    expect(AziAccentPalette.fromId('fuchsia'), AziAccentPalette.rosewood);
+    expect(AziAccentPalette.fromId('lavender'), AziAccentPalette.indigo);
+    expect(AziAccentPalette.fromId('cobalt'), AziAccentPalette.slate);
+    expect(AziAccentPalette.fromId('azure'), AziAccentPalette.slate);
+    expect(AziAccentPalette.fromId('mint'), AziAccentPalette.emerald);
     expect(AziAccentPalette.fromId('unknown'), AziAccentPalette.platinum);
   });
 
@@ -138,7 +143,7 @@ void main() {
     expect(find.text('Продолжить без аккаунта'), findsOneWidget);
   });
 
-  testWidgets('Guest Library shows 4 tabs, locked Plugins, and 10 color circles', (tester) async {
+  testWidgets('Guest Library shows 4 tabs, working Functions lab, and 7+1 color circles', (tester) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(commandsChannel, (call) async {
@@ -195,13 +200,9 @@ void main() {
     await tester.tap(find.text('Настройки').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Плагины'), findsOneWidget);
-    expect(find.text('В разработке'), findsWidgets);
-    await tester.tap(find.text('Плагины'));
-    await tester.pumpAndSettle();
-    expect(find.text('Раздел появится в ближайшем обновлении.'), findsOneWidget);
-
-    expect(find.text('Звук и эквалайзер'), findsOneWidget);
+    expect(find.text('Функции'), findsOneWidget);
+    expect(find.text('Нормализация громкости'), findsOneWidget);
+    expect(find.text('Пропуск тишины'), findsOneWidget);
 
     final settingsScroll = find
         .descendant(
@@ -221,7 +222,7 @@ void main() {
     final viewportTop = tester.getTopLeft(settingsScroll).dy;
     final viewportBottom = tester.getBottomLeft(settingsScroll).dy;
     Future<void> scrollSettingsTo(Finder target) async {
-      for (var step = 0; step < 25; step++) {
+      for (var step = 0; step < 30; step++) {
         if (target.evaluate().isNotEmpty) {
           final rect = tester.getRect(target.first);
           if (rect.top >= viewportTop && rect.bottom <= viewportBottom) {
@@ -233,18 +234,28 @@ void main() {
       }
     }
 
+    await scrollSettingsTo(find.text('Визуализатор спектра'));
+    expect(find.text('Визуализатор спектра'), findsOneWidget);
+
+    await scrollSettingsTo(find.text('Сдвиг таймингов текста'));
+    expect(find.text('Сдвиг таймингов текста'), findsOneWidget);
+
+    await scrollSettingsTo(find.text('Звук и эквалайзер'));
+    expect(find.text('Звук и эквалайзер'), findsOneWidget);
+
     await scrollSettingsTo(find.text('Таймер сна'));
     expect(find.text('Таймер сна'), findsOneWidget);
 
     await scrollSettingsTo(find.text('Цвет акцента'));
     expect(find.text('Цвет акцента'), findsOneWidget);
-    // Color circles must have no visible text names and all 10 must be present.
-    expect(AziAccentPalette.values.length, 10);
-    await scrollSettingsTo(find.bySemanticsLabel(AziAccentPalette.values.last.label));
+    // 7 cohesive muted preset circles + 8th pencil custom color button, with no visible text names.
+    expect(AziAccentPalette.values.length, 7);
+    await scrollSettingsTo(find.bySemanticsLabel('Свой цвет акцента'));
     for (final palette in AziAccentPalette.values) {
       expect(find.text(palette.label), findsNothing);
       expect(find.bySemanticsLabel(palette.label), findsOneWidget);
     }
+    expect(find.bySemanticsLabel('Свой цвет акцента'), findsOneWidget);
   });
 
   test('prefetchLyricsAround preloads [-1, 0, +1, +2] window with LRU cache', () async {
@@ -518,6 +529,79 @@ void main() {
     expect(state.shaderMode, 'impeller');
     expect(state.trackStats['42']?.playCount, 7);
     expect(state.trackStats['42']?.lastPlayedMs, 1700000000000);
+  });
+
+  test('SyncLrcLyrics.fromRawText marks parenthesized background vocals and overlaps', () {
+    final lrc = SyncLrcLyrics.fromRawText(
+      '[00:01.00]<00:01.00>lead <00:01.50>(back <00:01.90>vocal)\n[00:02.00](echo line)',
+    );
+    expect(lrc.ok, isTrue);
+    expect(lrc.mode, 'karaoke');
+    expect(lrc.lines.length, 2);
+    expect(lrc.lines.first.isBackground, isFalse);
+    expect(lrc.lines.first.words[0].isBackground, isFalse);
+    expect(lrc.lines.first.words[1].isBackground, isTrue);
+    expect(lrc.lines.first.words[2].isBackground, isTrue);
+    expect(lrc.lines.last.isBackground, isTrue);
+
+    final jsonOverlap = SyncLrcLyrics.fromRawText(
+      '{"mode":"karaoke","lines":[{"startMs":1000,"endMs":4000,"text":"first","words":[{"text":"a","startMs":1000,"endMs":2600},{"text":"(b)","startMs":1800,"endMs":3200}]},{"startMs":2200,"endMs":4500,"text":"(parallel)","words":[]}]}',
+    );
+    expect(jsonOverlap.ok, isTrue);
+    expect(jsonOverlap.lines.length, 2);
+    expect(jsonOverlap.lines.first.words.first.endMs, greaterThan(jsonOverlap.lines.first.words.last.startMs));
+    expect(jsonOverlap.lines.first.words.last.isBackground, isTrue);
+    expect(jsonOverlap.lines.last.isBackground, isTrue);
+  });
+
+  test('AziStudioAccent clamps custom colors into muted #RRGGBB studio shades', () {
+    final neon = const Color(0xFFFF0033);
+    final mutedHex = AziStudioAccent.toMutedHex(neon);
+    expect(AziStudioAccent.isCustomHex(mutedHex), isTrue);
+    expect(AziStudioAccent.isCustomHex('platinum'), isFalse);
+    expect(AziStudioAccent.isCustomHex('#zzz'), isFalse);
+
+    final parsed = AziStudioAccent.parseHex(mutedHex);
+    expect(parsed, isNotNull);
+    final hsl = HSLColor.fromColor(parsed!);
+    expect(hsl.saturation, inInclusiveRange(0.13, 0.35));
+    expect(hsl.lightness, inInclusiveRange(0.55, 0.77));
+    expect(AziStudioAccent.parseHex('invalid'), isNull);
+  });
+
+  test('AziPlayerState parses 0.3 alpha DSP, lyrics, updater, Spotify, and screen share fields', () {
+    final state = AziPlayerState.fromMap({
+      'authMode': 'google',
+      'loudnessNormEnabled': true,
+      'skipSilenceEnabled': true,
+      'crossfadeSec': 6,
+      'virtualizerStrength': 420,
+      'reverbPreset': 3,
+      'sleepFadeSec': 15,
+      'visualizerEnabled': false,
+      'reactiveCoverEnabled': false,
+      'lyricsOffsetMs': -750,
+      'lyricsFontScale': 1.2,
+      'appVersion': '0.3 alpha',
+      'spotifyConnected': true,
+      'callScreenSharing': true,
+      'remoteScreenActive': true,
+    });
+
+    expect(state.loudnessNormEnabled, isTrue);
+    expect(state.skipSilenceEnabled, isTrue);
+    expect(state.crossfadeSec, 6);
+    expect(state.virtualizerStrength, 420);
+    expect(state.reverbPreset, 3);
+    expect(state.sleepFadeSec, 15);
+    expect(state.visualizerEnabled, isFalse);
+    expect(state.reactiveCoverEnabled, isFalse);
+    expect(state.lyricsOffsetMs, -750);
+    expect(state.lyricsFontScale, closeTo(1.2, 0.001));
+    expect(state.appVersion, '0.3 alpha');
+    expect(state.spotifyConnected, isTrue);
+    expect(state.callScreenSharing, isTrue);
+    expect(state.remoteScreenActive, isTrue);
   });
 
   testWidgets('Crash Shield intercepts errors and renders recovery overlay', (tester) async {

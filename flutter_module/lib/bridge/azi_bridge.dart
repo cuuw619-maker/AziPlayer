@@ -414,19 +414,24 @@ class LyricWord {
     required this.startMs,
     required this.endMs,
     this.spaceBefore = true,
+    this.isBackground = false,
   });
 
   final String text;
   final int startMs;
   final int endMs;
   final bool spaceBefore;
+  final bool isBackground;
 
   factory LyricWord.fromJson(Map<String, dynamic> map) {
+    final txt = (map['text'] as String?) ?? '';
     return LyricWord(
-      text: (map['text'] as String?) ?? '',
+      text: txt,
       startMs: (map['startMs'] as num?)?.toInt() ?? 0,
       endMs: (map['endMs'] as num?)?.toInt() ?? 0,
       spaceBefore: (map['spaceBefore'] as bool?) ?? true,
+      isBackground: (map['isBackground'] as bool?) ??
+          (txt.startsWith('(') || txt.endsWith(')')),
     );
   }
 }
@@ -437,12 +442,14 @@ class LyricLine {
     required this.endMs,
     required this.text,
     required this.words,
+    this.isBackground = false,
   });
 
   final int startMs;
   final int endMs;
   final String text;
   final List<LyricWord> words;
+  final bool isBackground;
 
   factory LyricLine.fromJson(Map<String, dynamic> map) {
     final rawWords = map['words'] as List<dynamic>? ?? const [];
@@ -450,11 +457,16 @@ class LyricLine {
         .whereType<Map<String, dynamic>>()
         .map(LyricWord.fromJson)
         .toList(growable: false);
+    final txt = (map['text'] as String?) ?? '';
+    final trimmed = txt.trim();
+    final pureBg =
+        trimmed.length >= 3 && trimmed.startsWith('(') && trimmed.endsWith(')');
     return LyricLine(
       startMs: (map['startMs'] as num?)?.toInt() ?? 0,
       endMs: (map['endMs'] as num?)?.toInt() ?? 0,
-      text: (map['text'] as String?) ?? '',
+      text: txt,
       words: words,
+      isBackground: (map['isBackground'] as bool?) ?? pureBg,
     );
   }
 }
@@ -466,6 +478,7 @@ class SyncLrcLyrics {
     required this.lines,
     this.sourceTrack = '',
     this.sourceArtist = '',
+    this.sourceName = '',
     this.error,
   });
 
@@ -474,6 +487,7 @@ class SyncLrcLyrics {
   final List<LyricLine> lines;
   final String sourceTrack;
   final String sourceArtist;
+  final String sourceName;
   final String? error;
 
   factory SyncLrcLyrics.fromBridgeMap(Map<Object?, Object?> map) {
@@ -510,6 +524,7 @@ class SyncLrcLyrics {
       lines: lines,
       sourceTrack: (map['sourceTrack'] as String?) ?? '',
       sourceArtist: (map['sourceArtist'] as String?) ?? '',
+      sourceName: (map['sourceName'] as String?) ?? '',
       error: map['error'] as String?,
     );
   }
@@ -643,6 +658,28 @@ class SyncLrcLyrics {
             );
           }
         }
+        // Mark parenthesized (текст) tokens as background vocals
+        var bgDepth = 0;
+        for (int wi = 0; wi < lineWords.length; wi++) {
+          final w = lineWords[wi];
+          var opens = 0;
+          var closes = 0;
+          for (final ch in w.text.runes) {
+            if (ch == 40) opens++; // (
+            if (ch == 41) closes++; // )
+          }
+          final inBg = bgDepth > 0 || opens > 0;
+          if (inBg) {
+            lineWords[wi] = LyricWord(
+              text: w.text,
+              startMs: w.startMs,
+              endMs: w.endMs,
+              spaceBefore: w.spaceBefore,
+              isBackground: true,
+            );
+          }
+          bgDepth = (bgDepth + opens - closes).clamp(0, 16);
+        }
         plainText = sb.toString().trim();
       }
 
@@ -672,12 +709,17 @@ class SyncLrcLyrics {
         final cappedEnd = (nextStart - cur.startMs) > 6800
             ? cur.startMs + 4200
             : nextStart.clamp(cur.startMs + 450, cur.startMs + 6800);
+        final trimmedBg = cur.text.trim();
+        final pureBg = trimmedBg.length >= 3 &&
+            trimmedBg.startsWith('(') &&
+            trimmedBg.endsWith(')');
         normalized.add(
           LyricLine(
             startMs: cur.startMs,
             endMs: cappedEnd,
             text: cur.text,
             words: cur.words,
+            isBackground: pureBg,
           ),
         );
       }
@@ -706,12 +748,19 @@ class SyncLrcLyrics {
       mode: 'plain',
       lines: plainLines
           .map(
-            (text) => LyricLine(
-              startMs: 0,
-              endMs: 0,
-              text: text,
-              words: const <LyricWord>[],
-            ),
+            (text) {
+              final trimmed = text.trim();
+              final pureBg = trimmed.length >= 3 &&
+                  trimmed.startsWith('(') &&
+                  trimmed.endsWith(')');
+              return LyricLine(
+                startMs: 0,
+                endMs: 0,
+                text: text,
+                words: const <LyricWord>[],
+                isBackground: pureBg,
+              );
+            },
           )
           .toList(growable: false),
     );
@@ -1480,6 +1529,26 @@ class AziPlayerState {
     this.eqBandsDb = const <double>[0.0, 0.0, 0.0, 0.0, 0.0],
     this.bassBoostStrength = 0,
     this.audioFxSupported = true,
+    this.loudnessNormEnabled = false,
+    this.skipSilenceEnabled = false,
+    this.crossfadeSec = 0,
+    this.virtualizerStrength = 0,
+    this.reverbPreset = 0,
+    this.sleepFadeSec = 10,
+    this.visualizerEnabled = true,
+    this.reactiveCoverEnabled = true,
+    this.lyricsOffsetMs = 0,
+    this.lyricsFontScale = 1.0,
+    this.lyricsCacheBytes = 0,
+    this.appVersion = '0.3 alpha',
+    this.appVersionCode = 3,
+    this.githubRepo = '',
+    this.spotifyConnected = false,
+    this.spotifyDisplayName = '',
+    this.spotifyConfigured = false,
+    this.jamendoConfigured = false,
+    this.callScreenSharing = false,
+    this.remoteScreenActive = false,
     this.sleepTimerRemainingSec = 0,
     this.sleepTimerEndOfTrack = false,
     this.trackStats = const <String, TrackPlayStatModel>{},
@@ -1549,6 +1618,26 @@ class AziPlayerState {
   final List<double> eqBandsDb;
   final int bassBoostStrength;
   final bool audioFxSupported;
+  final bool loudnessNormEnabled;
+  final bool skipSilenceEnabled;
+  final int crossfadeSec;
+  final int virtualizerStrength;
+  final int reverbPreset;
+  final int sleepFadeSec;
+  final bool visualizerEnabled;
+  final bool reactiveCoverEnabled;
+  final int lyricsOffsetMs;
+  final double lyricsFontScale;
+  final int lyricsCacheBytes;
+  final String appVersion;
+  final int appVersionCode;
+  final String githubRepo;
+  final bool spotifyConnected;
+  final String spotifyDisplayName;
+  final bool spotifyConfigured;
+  final bool jamendoConfigured;
+  final bool callScreenSharing;
+  final bool remoteScreenActive;
   final int sleepTimerRemainingSec;
   final bool sleepTimerEndOfTrack;
   final Map<String, TrackPlayStatModel> trackStats;
@@ -1724,6 +1813,29 @@ class AziPlayerState {
       bassBoostStrength:
           ((map['bassBoostStrength'] as num?)?.toInt() ?? 0).clamp(0, 1000),
       audioFxSupported: (map['audioFxSupported'] as bool?) ?? true,
+      loudnessNormEnabled: (map['loudnessNormEnabled'] as bool?) ?? false,
+      skipSilenceEnabled: (map['skipSilenceEnabled'] as bool?) ?? false,
+      crossfadeSec: ((map['crossfadeSec'] as num?)?.toInt() ?? 0).clamp(0, 12),
+      virtualizerStrength:
+          ((map['virtualizerStrength'] as num?)?.toInt() ?? 0).clamp(0, 1000),
+      reverbPreset: ((map['reverbPreset'] as num?)?.toInt() ?? 0).clamp(0, 6),
+      sleepFadeSec: ((map['sleepFadeSec'] as num?)?.toInt() ?? 10).clamp(5, 30),
+      visualizerEnabled: (map['visualizerEnabled'] as bool?) ?? true,
+      reactiveCoverEnabled: (map['reactiveCoverEnabled'] as bool?) ?? true,
+      lyricsOffsetMs:
+          ((map['lyricsOffsetMs'] as num?)?.toInt() ?? 0).clamp(-5000, 5000),
+      lyricsFontScale:
+          ((map['lyricsFontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.8, 1.35),
+      lyricsCacheBytes: (map['lyricsCacheBytes'] as num?)?.toInt() ?? 0,
+      appVersion: (map['appVersion'] as String?) ?? '0.3 alpha',
+      appVersionCode: (map['appVersionCode'] as num?)?.toInt() ?? 3,
+      githubRepo: (map['githubRepo'] as String?) ?? '',
+      spotifyConnected: (map['spotifyConnected'] as bool?) ?? false,
+      spotifyDisplayName: (map['spotifyDisplayName'] as String?) ?? '',
+      spotifyConfigured: (map['spotifyConfigured'] as bool?) ?? false,
+      jamendoConfigured: (map['jamendoConfigured'] as bool?) ?? false,
+      callScreenSharing: (map['callScreenSharing'] as bool?) ?? false,
+      remoteScreenActive: (map['remoteScreenActive'] as bool?) ?? false,
       sleepTimerRemainingSec:
           (map['sleepTimerRemainingSec'] as num?)?.toInt() ?? 0,
       sleepTimerEndOfTrack: (map['sleepTimerEndOfTrack'] as bool?) ?? false,
@@ -1890,6 +2002,25 @@ class AziBridgeController extends ChangeNotifier {
         prev.eqPresetId != next.eqPresetId ||
         prev.bassBoostStrength != next.bassBoostStrength ||
         prev.audioFxSupported != next.audioFxSupported ||
+        prev.loudnessNormEnabled != next.loudnessNormEnabled ||
+        prev.skipSilenceEnabled != next.skipSilenceEnabled ||
+        prev.crossfadeSec != next.crossfadeSec ||
+        prev.virtualizerStrength != next.virtualizerStrength ||
+        prev.reverbPreset != next.reverbPreset ||
+        prev.sleepFadeSec != next.sleepFadeSec ||
+        prev.visualizerEnabled != next.visualizerEnabled ||
+        prev.reactiveCoverEnabled != next.reactiveCoverEnabled ||
+        prev.lyricsOffsetMs != next.lyricsOffsetMs ||
+        (prev.lyricsFontScale - next.lyricsFontScale).abs() > 0.005 ||
+        prev.lyricsCacheBytes != next.lyricsCacheBytes ||
+        prev.appVersion != next.appVersion ||
+        prev.githubRepo != next.githubRepo ||
+        prev.spotifyConnected != next.spotifyConnected ||
+        prev.spotifyDisplayName != next.spotifyDisplayName ||
+        prev.spotifyConfigured != next.spotifyConfigured ||
+        prev.jamendoConfigured != next.jamendoConfigured ||
+        prev.callScreenSharing != next.callScreenSharing ||
+        prev.remoteScreenActive != next.remoteScreenActive ||
         prev.sleepTimerRemainingSec != next.sleepTimerRemainingSec ||
         prev.sleepTimerEndOfTrack != next.sleepTimerEndOfTrack ||
         !listEquals(prev.eqBandsDb, next.eqBandsDb) ||
@@ -3293,6 +3424,285 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
+  // === Audio DSP & Features Lab ===
+  Future<void> setLoudnessNormEnabled(bool enabled) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setLoudnessNormEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setSkipSilenceEnabled(bool enabled) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setSkipSilenceEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setCrossfadeSec(int sec) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setCrossfadeSec',
+        <String, Object?>{'sec': sec.clamp(0, 12)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setVirtualizerStrength(int strength) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setVirtualizerStrength',
+        <String, Object?>{'strength': strength.clamp(0, 1000)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setReverbPreset(int preset) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setReverbPreset',
+        <String, Object?>{'preset': preset.clamp(0, 6)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setSleepFadeSec(int sec) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setSleepFadeSec',
+        <String, Object?>{'sec': sec.clamp(5, 30)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setVisualizerEnabled(bool enabled) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setVisualizerEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setReactiveCoverEnabled(bool enabled) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setReactiveCoverEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setLyricsOffsetMs(int offsetMs) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setLyricsOffsetMs',
+        <String, Object?>{'offsetMs': offsetMs.clamp(-5000, 5000)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> setLyricsFontScale(double scale) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setLyricsFontScale',
+        <String, Object?>{'scale': scale.clamp(0.8, 1.35)},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> clearLyricsCache() async {
+    _lyricsCache.clear();
+    _lyricsMissAtMs.clear();
+    try {
+      await _commands.invokeMethod<void>('clearLyricsCache');
+    } catch (_) {}
+  }
+
+  // === GitHub Releases Updater ===
+  Future<void> setGithubReleasesRepo(String repo) async {
+    try {
+      await _commands.invokeMethod<void>(
+        'setGithubReleasesRepo',
+        <String, Object?>{'repo': repo.trim()},
+      );
+    } catch (_) {}
+  }
+
+  Future<AppUpdateInfo?> checkForUpdates() async {
+    try {
+      final raw = await _commands.invokeMethod<Object?>('checkForUpdates');
+      if (raw is Map<Object?, Object?>) {
+        return AppUpdateInfo.fromMap(raw);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> downloadUpdateApk(String url, String version) async {
+    try {
+      return (await _commands.invokeMethod<bool>(
+            'downloadUpdateApk',
+            <String, Object?>{'url': url, 'version': version},
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // === Online Music (Audius + Jamendo) ===
+  Future<bool> setJamendoClientId(String clientId) async {
+    try {
+      return (await _commands.invokeMethod<bool>(
+            'setJamendoClientId',
+            <String, Object?>{'clientId': clientId.trim()},
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<OnlineTrackItem>> fetchOnlineTrending() async {
+    try {
+      final raw = await _commands.invokeMethod<List<Object?>>(
+        'fetchOnlineTrending',
+      );
+      if (raw == null) return const <OnlineTrackItem>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(OnlineTrackItem.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const <OnlineTrackItem>[];
+    }
+  }
+
+  Future<List<OnlineTrackItem>> searchOnlineTracks(String query) async {
+    try {
+      final raw = await _commands.invokeMethod<List<Object?>>(
+        'searchOnlineTracks',
+        <String, Object?>{'query': query},
+      );
+      if (raw == null) return const <OnlineTrackItem>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(OnlineTrackItem.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const <OnlineTrackItem>[];
+    }
+  }
+
+  Future<bool> playOnlineTrack(OnlineTrackItem track) async {
+    try {
+      return (await _commands.invokeMethod<bool>(
+            'playOnlineTrack',
+            <String, Object?>{
+              'onlineId': track.onlineId,
+              'source': track.source,
+              'streamUrl': track.streamUrl,
+              'title': track.title,
+              'artist': track.artist,
+              'album': track.album,
+              'durationMs': track.durationMs,
+              'albumArtUri': track.albumArtUri,
+            },
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // === Spotify Web API OAuth2 PKCE ===
+  Future<bool> setSpotifyClientId(String clientId) async {
+    try {
+      return (await _commands.invokeMethod<bool>(
+            'setSpotifyClientId',
+            <String, Object?>{'clientId': clientId.trim()},
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> spotifyLogin() async {
+    try {
+      return (await _commands.invokeMethod<bool>('spotifyLogin')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> spotifyDisconnect() async {
+    try {
+      await _commands.invokeMethod<void>('spotifyDisconnect');
+    } catch (_) {}
+  }
+
+  Future<List<SpotifyPlaylistItem>> getSpotifyPlaylists() async {
+    try {
+      final raw = await _commands.invokeMethod<List<Object?>>(
+        'getSpotifyPlaylists',
+      );
+      if (raw == null) return const <SpotifyPlaylistItem>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(SpotifyPlaylistItem.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const <SpotifyPlaylistItem>[];
+    }
+  }
+
+  Future<List<SpotifyTrackItem>> getSpotifyPlaylistTracks(
+    String playlistId,
+  ) async {
+    try {
+      final raw = await _commands.invokeMethod<List<Object?>>(
+        'getSpotifyPlaylistTracks',
+        <String, Object?>{'playlistId': playlistId},
+      );
+      if (raw == null) return const <SpotifyTrackItem>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(SpotifyTrackItem.fromMap)
+          .toList(growable: false);
+    } catch (_) {
+      return const <SpotifyTrackItem>[];
+    }
+  }
+
+  // === Real MediaProjection Screen Sharing ===
+  Future<bool> startScreenShare() async {
+    try {
+      return (await _commands.invokeMethod<bool>('startScreenShare')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopScreenShare() async {
+    try {
+      await _commands.invokeMethod<void>('stopScreenShare');
+    } catch (_) {}
+  }
+
+  Future<Uint8List?> getRemoteScreenFrame() async {
+    try {
+      return await _commands.invokeMethod<Uint8List>('getRemoteScreenFrame');
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _invokeVoid(String method) async {
     try {
       await _commands.invokeMethod<void>(method);
@@ -3306,5 +3716,139 @@ class AziBridgeController extends ChangeNotifier {
     positionMsNotifier.dispose();
     isPlayingNotifier.dispose();
     super.dispose();
+  }
+}
+
+class AppUpdateInfo {
+  const AppUpdateInfo({
+    required this.currentVersion,
+    required this.latestVersion,
+    required this.tagName,
+    required this.releaseNotes,
+    this.downloadUrl,
+    required this.htmlUrl,
+    required this.hasUpdate,
+  });
+
+  final String currentVersion;
+  final String latestVersion;
+  final String tagName;
+  final String releaseNotes;
+  final String? downloadUrl;
+  final String htmlUrl;
+  final bool hasUpdate;
+
+  factory AppUpdateInfo.fromMap(Map<Object?, Object?> map) {
+    return AppUpdateInfo(
+      currentVersion: (map['currentVersion'] as String?) ?? '0.3 alpha',
+      latestVersion: (map['latestVersion'] as String?) ?? '',
+      tagName: (map['tagName'] as String?) ?? '',
+      releaseNotes: (map['releaseNotes'] as String?) ?? '',
+      downloadUrl: map['downloadUrl'] as String?,
+      htmlUrl: (map['htmlUrl'] as String?) ?? '',
+      hasUpdate: (map['hasUpdate'] as bool?) ?? false,
+    );
+  }
+}
+
+class OnlineTrackItem {
+  const OnlineTrackItem({
+    required this.trackKey,
+    required this.onlineId,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.durationMs,
+    required this.durationLabel,
+    this.albumArtUri,
+    required this.streamUrl,
+    required this.source,
+    required this.qualityLabel,
+  });
+
+  final String trackKey;
+  final String onlineId;
+  final String title;
+  final String artist;
+  final String album;
+  final int durationMs;
+  final String durationLabel;
+  final String? albumArtUri;
+  final String streamUrl;
+  final String source;
+  final String qualityLabel;
+
+  factory OnlineTrackItem.fromMap(Map<Object?, Object?> map) {
+    return OnlineTrackItem(
+      trackKey: (map['trackKey'] as String?) ?? '',
+      onlineId: (map['onlineId'] as String?) ?? '',
+      title: (map['title'] as String?) ?? '',
+      artist: (map['artist'] as String?) ?? '',
+      album: (map['album'] as String?) ?? '',
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+      durationLabel: (map['durationLabel'] as String?) ?? '0:00',
+      albumArtUri: map['albumArtUri'] as String?,
+      streamUrl: (map['streamUrl'] as String?) ?? '',
+      source: (map['source'] as String?) ?? 'audius',
+      qualityLabel: (map['qualityLabel'] as String?) ?? 'AUDIUS · STREAM',
+    );
+  }
+}
+
+class SpotifyPlaylistItem {
+  const SpotifyPlaylistItem({
+    required this.id,
+    required this.name,
+    required this.trackCount,
+    this.imageUrl,
+  });
+
+  final String id;
+  final String name;
+  final int trackCount;
+  final String? imageUrl;
+
+  factory SpotifyPlaylistItem.fromMap(Map<Object?, Object?> map) {
+    return SpotifyPlaylistItem(
+      id: (map['id'] as String?) ?? '',
+      name: (map['name'] as String?) ?? '',
+      trackCount: (map['trackCount'] as num?)?.toInt() ?? 0,
+      imageUrl: map['imageUrl'] as String?,
+    );
+  }
+}
+
+class SpotifyTrackItem {
+  const SpotifyTrackItem({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.durationMs,
+    required this.durationLabel,
+    this.artworkUrl,
+    this.previewUrl,
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String album;
+  final int durationMs;
+  final String durationLabel;
+  final String? artworkUrl;
+  final String? previewUrl;
+
+  factory SpotifyTrackItem.fromMap(Map<Object?, Object?> map) {
+    return SpotifyTrackItem(
+      id: (map['id'] as String?) ?? '',
+      title: (map['title'] as String?) ?? '',
+      artist: (map['artist'] as String?) ?? '',
+      album: (map['album'] as String?) ?? '',
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+      durationLabel: (map['durationLabel'] as String?) ?? '0:00',
+      artworkUrl: map['artworkUrl'] as String?,
+      previewUrl: map['previewUrl'] as String?,
+    );
   }
 }

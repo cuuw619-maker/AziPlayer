@@ -2,7 +2,7 @@
 //! Every entry point is guarded with `crash_shield::guard_panic` so a panic in Rust
 //! is captured into the Crash Shield ring buffer instead of terminating the app.
 
-use crate::audio_fft::{compute_energy, compute_fft_bars, smooth_bars};
+use crate::audio_fft::{compute_crossfade_gains, compute_energy, compute_fft_bars, smooth_bars};
 use crate::crash_shield::{self, CrashEntry};
 use crate::crypto::{generate_identity_keypair, public_key_from_private};
 use crate::lyrics::{parse_synclrc_lyrics, ParsedLyrics};
@@ -14,7 +14,7 @@ use crate::wgsl_glow;
 use crate::{build_shuffled_order, format_duration, next_index, prev_index};
 
 pub fn core_version() -> String {
-    "azi_core 0.4.0 (frb v2 + wgsl + synclrc-multi + plugins)".to_string()
+    "azi_core 0.3.0-alpha (frb v2 + wgsl + synclrc-waterfall + audio-dsp)".to_string()
 }
 
 pub fn frb_format_duration(ms: i64) -> String {
@@ -194,6 +194,13 @@ pub fn frb_compute_fft_bars(samples: Vec<f32>, bar_count: u32, prev_bars: Vec<f3
 
 pub fn frb_compute_audio_energy(bars: Vec<f32>) -> f32 {
     crash_shield::guard_panic_or("rust.fft.energy", 0.0, || compute_energy(&bars))
+}
+
+pub fn frb_crossfade_gains(progress: f32) -> Vec<f32> {
+    crash_shield::guard_panic_or("rust.dsp.crossfade", vec![1.0, 0.0], || {
+        let (out_g, in_g) = compute_crossfade_gains(progress);
+        vec![out_g, in_g]
+    })
 }
 
 // --- Crash Shield Ring Buffer API ---

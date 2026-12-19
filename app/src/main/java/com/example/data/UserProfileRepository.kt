@@ -447,26 +447,15 @@ class UserProfileRepository(
         return try {
             requireSignedInUser()
             val cleaned = rawQuery.trim().removePrefix("@").lowercase()
-            val results = LinkedHashMap<String, PublicProfile>()
-
-            if (cleaned.isEmpty()) {
-                val directorySnap = db.collection("publicProfiles")
-                    .limit(20)
-                    .get()
-                    .await()
-                for (doc in directorySnap.documents) {
-                    val p = doc.toObject(
-                        PublicProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ) ?: continue
-                    results[p.uid] = p
-                }
-                return Result.success(results.values.toList())
+            // Strict privacy: never list all users or match by display name scan.
+            if (cleaned.length < 2) {
+                return Result.success(emptyList())
             }
+            val results = LinkedHashMap<String, PublicProfile>()
 
             val exactArraySnap = db.collection("publicProfiles")
                 .whereArrayContains("searchableNicknames", cleaned)
-                .limit(20)
+                .limit(10)
                 .get()
                 .await()
             for (doc in exactArraySnap.documents) {
@@ -481,14 +470,14 @@ class UserProfileRepository(
                 .orderBy(FieldPath.documentId())
                 .startAt(cleaned)
                 .endAt(cleaned + "\uf8ff")
-                .limit(20)
+                .limit(10)
                 .get()
                 .await()
             val uidsFromClaims = prefixClaimsSnap.documents
                 .mapNotNull { it.getString("uid") }
                 .distinct()
                 .filter { it !in results }
-                .take(15)
+                .take(10)
             for (targetUid in uidsFromClaims) {
                 val profSnap = db.collection("publicProfiles").document(targetUid).get().await()
                 val p = profSnap.toObject(
@@ -496,24 +485,6 @@ class UserProfileRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ) ?: continue
                 results[p.uid] = p
-            }
-
-            if (results.size < 20) {
-                val fallbackSnap = db.collection("publicProfiles")
-                    .limit(30)
-                    .get()
-                    .await()
-                for (doc in fallbackSnap.documents) {
-                    val p = doc.toObject(
-                        PublicProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ) ?: continue
-                    val matchesDisplay = p.displayName.contains(cleaned, ignoreCase = true)
-                    val matchesNick = p.searchableNicknames.any { it.contains(cleaned) }
-                    if (matchesDisplay || matchesNick) {
-                        results[p.uid] = p
-                    }
-                }
             }
 
             Result.success(results.values.toList())

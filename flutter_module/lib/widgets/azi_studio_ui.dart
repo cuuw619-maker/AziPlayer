@@ -10,6 +10,17 @@ import '../services/azi_crash_shield.dart';
 import '../theme/azi_studio_theme.dart';
 import 'azi_studio_icons.dart';
 
+/// Returns true when raw image bytes start with a valid GIF87a or GIF89a header.
+bool isGifBytes(Uint8List? bytes) {
+  if (bytes == null || bytes.length < 6) return false;
+  return bytes[0] == 0x47 && // G
+      bytes[1] == 0x49 && // I
+      bytes[2] == 0x46 && // F
+      bytes[3] == 0x38 && // 8
+      (bytes[4] == 0x37 || bytes[4] == 0x39) && // 7 or 9
+      bytes[5] == 0x61; // a
+}
+
 /// Tactile spring scale wrapper for custom studio buttons and rows.
 class AziSpringPress extends StatefulWidget {
   const AziSpringPress({
@@ -890,6 +901,7 @@ class _AziDockNavState extends State<AziDockNav>
   bool _isDragging = false;
   int _lastHoveredIndex = 0;
   double _dragVelocityNorm = 0.0;
+  double _grabOffsetIdx = 0.0;
 
   @override
   void initState() {
@@ -911,7 +923,7 @@ class _AziDockNavState extends State<AziDockNav>
           AziSprings.dockPill,
           _pillCtrl.value,
           widget.selectedIndex.toDouble(),
-          _pillCtrl.velocity.clamp(-5.0, 5.0),
+          0.0,
         ),
       );
     }
@@ -926,11 +938,11 @@ class _AziDockNavState extends State<AziDockNav>
   double _rubberBand(double raw, double minV, double maxV) {
     if (raw < minV) {
       final over = minV - raw;
-      return minV - (over / (1.0 + over * 2.6)) * 0.28;
+      return minV - (over / (1.0 + over * 2.6)) * 0.24;
     }
     if (raw > maxV) {
       final over = raw - maxV;
-      return maxV + (over / (1.0 + over * 2.6)) * 0.28;
+      return maxV + (over / (1.0 + over * 2.6)) * 0.24;
     }
     return raw;
   }
@@ -942,20 +954,31 @@ class _AziDockNavState extends State<AziDockNav>
     setState(() => _isDragging = true);
     HapticFeedback.selectionClick();
     if (tabW > 0) {
-      final rawIdx = (details.localPosition.dx / tabW) - 0.5;
-      _pillCtrl.value = _rubberBand(rawIdx, 0.0, (count - 1).toDouble());
+      final fingerIdx = (details.localPosition.dx / tabW) - 0.5;
+      final distFromPill = fingerIdx - _pillCtrl.value;
+      // If user grabs the inner pill itself, preserve relative offset so it feels locked to the finger.
+      // If user drags starting on another tab, glide directly under the finger.
+      if (distFromPill.abs() <= 0.65) {
+        _grabOffsetIdx = distFromPill;
+      } else {
+        _grabOffsetIdx = 0.0;
+        _pillCtrl.value = _rubberBand(fingerIdx, 0.0, (count - 1).toDouble());
+      }
+    } else {
+      _grabOffsetIdx = 0.0;
     }
   }
 
   void _onDragUpdate(DragUpdateDetails details, double tabW, int count) {
     if (tabW <= 0) return;
-    final rawIdx = (details.localPosition.dx / tabW) - 0.5;
-    final banded = _rubberBand(rawIdx, 0.0, (count - 1).toDouble());
+    final fingerIdx = (details.localPosition.dx / tabW) - 0.5;
+    final targetIdx = fingerIdx - _grabOffsetIdx;
+    final banded = _rubberBand(targetIdx, 0.0, (count - 1).toDouble());
     _dragVelocityNorm =
-        (_dragVelocityNorm * 0.45 + (details.delta.dx / tabW) * 18.0)
-            .clamp(-8.0, 8.0);
+        (_dragVelocityNorm * 0.50 + (details.delta.dx / tabW) * 12.0)
+            .clamp(-4.5, 4.5);
     _pillCtrl.value = banded;
-    final hovered = rawIdx.round().clamp(0, count - 1);
+    final hovered = banded.round().clamp(0, count - 1);
     if (hovered != _lastHoveredIndex) {
       _lastHoveredIndex = hovered;
       HapticFeedback.selectionClick();
@@ -963,21 +986,22 @@ class _AziDockNavState extends State<AziDockNav>
   }
 
   void _onDragEnd(DragEndDetails details, double tabW, int count) {
-    final vel = tabW > 0 ? details.velocity.pixelsPerSecond.dx / tabW : 0.0;
-    final projected = (_pillCtrl.value + vel * 0.16).round().clamp(0, count - 1);
+    // Strictly snap to the nearest tab where the user released the capsule (no velocity fling ahead).
+    final target = _pillCtrl.value.round().clamp(0, count - 1);
     _dragVelocityNorm = 0.0;
+    _grabOffsetIdx = 0.0;
     setState(() => _isDragging = false);
-    _lastHoveredIndex = projected;
+    _lastHoveredIndex = target;
     _pillCtrl.animateWith(
       SpringSimulation(
         AziSprings.dockPill,
         _pillCtrl.value,
-        projected.toDouble(),
-        vel.clamp(-5.5, 5.5),
+        target.toDouble(),
+        0.0,
       ),
     );
-    if (projected != widget.selectedIndex) {
-      widget.onSelected(projected);
+    if (target != widget.selectedIndex) {
+      widget.onSelected(target);
     }
   }
 
@@ -1021,6 +1045,7 @@ class _AziDockNavState extends State<AziDockNav>
                 onHorizontalDragEnd: (d) => _onDragEnd(d, tabW, count),
                 onHorizontalDragCancel: () {
                   _dragVelocityNorm = 0.0;
+                  _grabOffsetIdx = 0.0;
                   setState(() => _isDragging = false);
                   _pillCtrl.animateWith(
                     SpringSimulation(
@@ -2305,8 +2330,8 @@ class AziAvatar extends StatelessWidget {
                 height: size,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
-                cacheWidth: px,
-                cacheHeight: px,
+                cacheWidth: isGifBytes(bytes) ? null : px,
+                cacheHeight: isGifBytes(bytes) ? null : px,
                 errorBuilder: (_, __, ___) => _fallback(colors, initial),
               )
             : _fallback(colors, initial),
@@ -2374,7 +2399,7 @@ class _AziSheetFrameState extends State<AziSheetFrame>
     _slideCtrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 210),
+          duration: const Duration(milliseconds: 230),
           curve: Curves.easeInCubic,
         )
         .whenComplete(() {
@@ -2410,12 +2435,18 @@ class _AziSheetFrameState extends State<AziSheetFrame>
           child: AnimatedBuilder(
             animation: _slideCtrl,
             builder: (context, child) {
-              final p = _slideCtrl.value.clamp(0.0, 1.08);
+              final p = _slideCtrl.value.clamp(0.0, 1.04);
+              final fade = p.clamp(0.0, 1.0);
+              final scale = 0.96 + (fade * 0.04);
               return Transform.translate(
-                offset: Offset(0, (1.0 - p) * 290),
-                child: Opacity(
-                  opacity: p.clamp(0.0, 1.0),
-                  child: child,
+                offset: Offset(0, (1.0 - p) * 260),
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.bottomCenter,
+                  child: Opacity(
+                    opacity: fade,
+                    child: child,
+                  ),
                 ),
               );
             },
@@ -2698,7 +2729,7 @@ class _AziModalFrameState extends State<AziModalFrame>
     super.initState();
     _ctrl = AnimationController.unbounded(vsync: this, value: 0.0);
     _ctrl.animateWith(
-      SpringSimulation(AziSprings.dockPill, 0.0, 1.0, 0.8),
+      SpringSimulation(AziSprings.sheetExpand, 0.0, 1.0, 0.45),
     );
   }
 
@@ -2714,7 +2745,7 @@ class _AziModalFrameState extends State<AziModalFrame>
     _ctrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 170),
+          duration: const Duration(milliseconds: 195),
           curve: Curves.easeInCubic,
         )
         .whenComplete(() {
@@ -2729,7 +2760,7 @@ class _AziModalFrameState extends State<AziModalFrame>
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (context, child) {
-        final p = _ctrl.value.clamp(0.0, 1.08);
+        final p = _ctrl.value.clamp(0.0, 1.04);
         final fade = p.clamp(0.0, 1.0);
         return ColoredBox(
           color: colors.scrim.withValues(alpha: colors.scrim.a * fade),
@@ -2738,9 +2769,9 @@ class _AziModalFrameState extends State<AziModalFrame>
             onTap: _handleClose,
             child: Center(
               child: Transform.translate(
-                offset: Offset(0, (1.0 - p) * 26),
+                offset: Offset(0, (1.0 - p) * 20),
                 child: Transform.scale(
-                  scale: 0.86 + p * 0.14,
+                  scale: 0.91 + p * 0.09,
                   child: Opacity(opacity: fade, child: child),
                 ),
               ),
@@ -2956,31 +2987,33 @@ class _AziSliderPainter extends CustomPainter {
 class AziDepthPageRoute<T> extends PageRouteBuilder<T> {
   AziDepthPageRoute({required WidgetBuilder builder})
       : super(
-          transitionDuration: const Duration(milliseconds: 360),
-          reverseTransitionDuration: const Duration(milliseconds: 280),
+          transitionDuration: const Duration(milliseconds: 340),
+          reverseTransitionDuration: const Duration(milliseconds: 250),
           pageBuilder: (context, animation, secondaryAnimation) => builder(context),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
             final enter = CurvedAnimation(
               parent: animation,
-              curve: Curves.easeOutCubic,
+              curve: Curves.easeOutQuart,
               reverseCurve: Curves.easeInCubic,
             );
             final exitDepth = CurvedAnimation(
               parent: secondaryAnimation,
-              curve: Curves.easeOutCubic,
+              curve: Curves.easeOutQuart,
+              reverseCurve: Curves.easeInCubic,
             );
             return SlideTransition(
               position: Tween<Offset>(
-                begin: const Offset(1.0, 0.0),
+                begin: const Offset(0.95, 0.0),
                 end: Offset.zero,
               ).animate(enter),
               child: ScaleTransition(
-                scale: Tween<double>(begin: 1.0, end: 0.94).animate(exitDepth),
+                scale: Tween<double>(begin: 1.0, end: 0.95).animate(exitDepth),
                 child: FadeTransition(
                   opacity: Tween<double>(begin: 0.0, end: 1.0).animate(
                     CurvedAnimation(
                       parent: animation,
-                      curve: const Interval(0.0, 0.65, curve: Curves.easeOut),
+                      curve: const Interval(0.0, 0.70, curve: Curves.easeOutCubic),
+                      reverseCurve: const Interval(0.15, 1.0, curve: Curves.easeInCubic),
                     ),
                   ),
                   child: child,

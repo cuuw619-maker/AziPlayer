@@ -3,6 +3,9 @@ package com.example.player
 import android.content.Context
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.log10
@@ -20,8 +23,10 @@ data class TrackPlayStat(
 )
 
 /**
- * Manages real Android AudioFX (5-band Equalizer + BassBoost), shader mode preference,
- * and per-track playback statistics for Smart Collections (Recent / Rare).
+ * Manages real Android AudioFX (5-band Equalizer, BassBoost, LoudnessEnhancer,
+ * Virtualizer stereo width, PresetReverb), lab feature toggles (skip silence,
+ * crossfade, sleep fade, live visualizer, reactive cover, lyrics offset/font scale),
+ * and per-track playback statistics for Smart Collections.
  */
 class AziAudioEffectsManager(context: Context) {
 
@@ -29,6 +34,9 @@ class AziAudioEffectsManager(context: Context) {
     private var boundSessionId: Int = 0
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var virtualizer: Virtualizer? = null
+    private var presetReverb: PresetReverb? = null
 
     var eqEnabled: Boolean = prefs.getBoolean(KEY_EQ_ENABLED, false)
         private set
@@ -37,6 +45,26 @@ class AziAudioEffectsManager(context: Context) {
     var eqBandsDb: List<Double> = loadBands()
         private set
     var bassBoostStrength: Int = prefs.getInt(KEY_BASS_BOOST, 0).coerceIn(0, 1000)
+        private set
+    var loudnessNormEnabled: Boolean = prefs.getBoolean(KEY_LOUDNESS_NORM, false)
+        private set
+    var skipSilenceEnabled: Boolean = prefs.getBoolean(KEY_SKIP_SILENCE, false)
+        private set
+    var crossfadeSec: Int = prefs.getInt(KEY_CROSSFADE_SEC, 0).coerceIn(0, 12)
+        private set
+    var virtualizerStrength: Int = prefs.getInt(KEY_VIRTUALIZER, 0).coerceIn(0, 1000)
+        private set
+    var reverbPreset: Int = prefs.getInt(KEY_REVERB_PRESET, 0).coerceIn(0, 6)
+        private set
+    var sleepFadeSec: Int = prefs.getInt(KEY_SLEEP_FADE_SEC, 10).coerceIn(5, 30)
+        private set
+    var visualizerEnabled: Boolean = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true)
+        private set
+    var reactiveCoverEnabled: Boolean = prefs.getBoolean(KEY_REACTIVE_COVER_ENABLED, true)
+        private set
+    var lyricsOffsetMs: Int = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0).coerceIn(-5000, 5000)
+        private set
+    var lyricsFontScale: Float = prefs.getFloat(KEY_LYRICS_FONT_SCALE, 1.0f).coerceIn(0.8f, 1.35f)
         private set
     var shaderMode: String = prefs.getString(KEY_SHADER_MODE, "auto") ?: "auto"
         private set
@@ -91,6 +119,26 @@ class AziAudioEffectsManager(context: Context) {
                     setStrength(bassBoostStrength.toShort())
                 }
             }
+            loudnessEnhancer = runCatching {
+                LoudnessEnhancer(sessionId).apply {
+                    setTargetGain(if (loudnessNormEnabled) LOUDNESS_TARGET_MB else 0)
+                    enabled = loudnessNormEnabled
+                }
+            }.getOrNull()
+            virtualizer = runCatching {
+                Virtualizer(0, sessionId).apply {
+                    enabled = virtualizerStrength > 0
+                    if (strengthSupported) {
+                        setStrength(virtualizerStrength.toShort())
+                    }
+                }
+            }.getOrNull()
+            presetReverb = runCatching {
+                PresetReverb(0, sessionId).apply {
+                    preset = reverbPreset.toShort()
+                    enabled = reverbPreset > 0
+                }
+            }.getOrNull()
             applyBandsToHardware()
             audioFxSupported = true
         }.onFailure {
@@ -115,28 +163,29 @@ class AziAudioEffectsManager(context: Context) {
     }
 
     private fun applyBandsToHardware() {
-        val eq = equalizer ?: return
-        runCatching {
-            eq.enabled = eqEnabled
-            val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
-            val range = eq.bandLevelRange
-            val minMb = range[0].toInt()
-            val maxMb = range[1].toInt()
-            for (b in 0 until numBands) {
-                val gainDb = if (!eqEnabled) {
-                    0.0
-                } else {
-                    val centerMhz = runCatching { eq.getCenterFreq(b.toShort()) }.getOrDefault(0)
-                    if (centerMhz > 0) {
-                        interpolateGainDb(centerMhz / 1000.0)
+        equalizer?.let { eq ->
+            runCatching {
+                eq.enabled = eqEnabled
+                val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+                val range = eq.bandLevelRange
+                val minMb = range[0].toInt()
+                val maxMb = range[1].toInt()
+                for (b in 0 until numBands) {
+                    val gainDb = if (!eqEnabled) {
+                        0.0
                     } else {
-                        val mappedIdx = ((b.toFloat() / numBands) * eqBandsDb.size).toInt()
-                            .coerceIn(0, eqBandsDb.lastIndex)
-                        eqBandsDb[mappedIdx]
+                        val centerMhz = runCatching { eq.getCenterFreq(b.toShort()) }.getOrDefault(0)
+                        if (centerMhz > 0) {
+                            interpolateGainDb(centerMhz / 1000.0)
+                        } else {
+                            val mappedIdx = ((b.toFloat() / numBands) * eqBandsDb.size).toInt()
+                                .coerceIn(0, eqBandsDb.lastIndex)
+                            eqBandsDb[mappedIdx]
+                        }
                     }
+                    val targetMb = (gainDb * 100.0).toInt().coerceIn(minMb, maxMb)
+                    eq.setBandLevel(b.toShort(), targetMb.toShort())
                 }
-                val targetMb = (gainDb * 100.0).toInt().coerceIn(minMb, maxMb)
-                eq.setBandLevel(b.toShort(), targetMb.toShort())
             }
         }
         bassBoost?.let { bb ->
@@ -145,6 +194,26 @@ class AziAudioEffectsManager(context: Context) {
                 if (bb.strengthSupported) {
                     bb.setStrength(if (eqEnabled) bassBoostStrength.coerceIn(0, 1000).toShort() else 0)
                 }
+            }
+        }
+        loudnessEnhancer?.let { le ->
+            runCatching {
+                le.setTargetGain(if (loudnessNormEnabled) LOUDNESS_TARGET_MB else 0)
+                le.enabled = loudnessNormEnabled
+            }
+        }
+        virtualizer?.let { vz ->
+            runCatching {
+                vz.enabled = virtualizerStrength > 0
+                if (vz.strengthSupported) {
+                    vz.setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
+                }
+            }
+        }
+        presetReverb?.let { rv ->
+            runCatching {
+                rv.preset = reverbPreset.coerceIn(0, 6).toShort()
+                rv.enabled = reverbPreset > 0
             }
         }
     }
@@ -196,6 +265,63 @@ class AziAudioEffectsManager(context: Context) {
         applyBandsToHardware()
     }
 
+    fun setLoudnessNormEnabled(enabled: Boolean) {
+        loudnessNormEnabled = enabled
+        prefs.edit().putBoolean(KEY_LOUDNESS_NORM, enabled).apply()
+        attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
+        applyBandsToHardware()
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        skipSilenceEnabled = enabled
+        prefs.edit().putBoolean(KEY_SKIP_SILENCE, enabled).apply()
+        AziPlaybackService.applySkipSilence(enabled)
+    }
+
+    fun setCrossfadeSec(sec: Int) {
+        crossfadeSec = sec.coerceIn(0, 12)
+        prefs.edit().putInt(KEY_CROSSFADE_SEC, crossfadeSec).apply()
+    }
+
+    fun setVirtualizerStrength(strength: Int) {
+        virtualizerStrength = strength.coerceIn(0, 1000)
+        prefs.edit().putInt(KEY_VIRTUALIZER, virtualizerStrength).apply()
+        attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
+        applyBandsToHardware()
+    }
+
+    fun setReverbPreset(preset: Int) {
+        reverbPreset = preset.coerceIn(0, 6)
+        prefs.edit().putInt(KEY_REVERB_PRESET, reverbPreset).apply()
+        attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
+        applyBandsToHardware()
+    }
+
+    fun setSleepFadeSec(sec: Int) {
+        sleepFadeSec = sec.coerceIn(5, 30)
+        prefs.edit().putInt(KEY_SLEEP_FADE_SEC, sleepFadeSec).apply()
+    }
+
+    fun setVisualizerEnabled(enabled: Boolean) {
+        visualizerEnabled = enabled
+        prefs.edit().putBoolean(KEY_VISUALIZER_ENABLED, enabled).apply()
+    }
+
+    fun setReactiveCoverEnabled(enabled: Boolean) {
+        reactiveCoverEnabled = enabled
+        prefs.edit().putBoolean(KEY_REACTIVE_COVER_ENABLED, enabled).apply()
+    }
+
+    fun setLyricsOffsetMs(offsetMs: Int) {
+        lyricsOffsetMs = offsetMs.coerceIn(-5000, 5000)
+        prefs.edit().putInt(KEY_LYRICS_OFFSET_MS, lyricsOffsetMs).apply()
+    }
+
+    fun setLyricsFontScale(scale: Float) {
+        lyricsFontScale = scale.coerceIn(0.8f, 1.35f)
+        prefs.edit().putFloat(KEY_LYRICS_FONT_SCALE, lyricsFontScale).apply()
+    }
+
     fun setShaderMode(mode: String) {
         val normalized = when (mode.trim().lowercase()) {
             "wgsl", "impeller", "minimal" -> mode.trim().lowercase()
@@ -239,7 +365,6 @@ class AziAudioEffectsManager(context: Context) {
 
     private fun persistStats() {
         val obj = JSONObject()
-        // Cap stored entries to 400 most recent to keep prefs compact.
         val entries = trackStats.entries
             .sortedByDescending { it.value.lastPlayedMs }
             .take(400)
@@ -258,8 +383,14 @@ class AziAudioEffectsManager(context: Context) {
     fun releaseEffects() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        runCatching { virtualizer?.release() }
+        runCatching { presetReverb?.release() }
         equalizer = null
         bassBoost = null
+        loudnessEnhancer = null
+        virtualizer = null
+        presetReverb = null
         boundSessionId = 0
     }
 
@@ -269,8 +400,19 @@ class AziAudioEffectsManager(context: Context) {
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_EQ_BANDS = "eq_bands_db"
         private const val KEY_BASS_BOOST = "bass_boost"
+        private const val KEY_LOUDNESS_NORM = "loudness_norm"
+        private const val KEY_SKIP_SILENCE = "skip_silence"
+        private const val KEY_CROSSFADE_SEC = "crossfade_sec"
+        private const val KEY_VIRTUALIZER = "virtualizer_strength"
+        private const val KEY_REVERB_PRESET = "reverb_preset"
+        private const val KEY_SLEEP_FADE_SEC = "sleep_fade_sec"
+        private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
+        private const val KEY_REACTIVE_COVER_ENABLED = "reactive_cover_enabled"
+        private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
+        private const val KEY_LYRICS_FONT_SCALE = "lyrics_font_scale"
         private const val KEY_SHADER_MODE = "shader_mode"
         private const val KEY_TRACK_STATS = "track_stats_json"
+        private const val LOUDNESS_TARGET_MB = 220
 
         private val CANONICAL_CENTERS_HZ = doubleArrayOf(60.0, 230.0, 910.0, 3600.0, 14000.0)
         private val LOG_CENTERS = DoubleArray(CANONICAL_CENTERS_HZ.size) { i ->

@@ -1,106 +1,78 @@
 import 'package:flutter/widgets.dart';
 
-/// Accent palettes for Apple-Music-inspired Dark Studio & Light Alabaster modes.
+/// 7 cohesive, smooth, muted studio accent palettes for Dark Studio & Light Alabaster modes.
+/// An 8th circular pencil swatch lets users pick any custom color automatically clamped
+/// into the same smooth muted studio saturation/lightness range (`#RRGGBB`).
 enum AziStudioAccent {
   platinum(
     id: 'platinum',
     label: 'Платина',
-    darkAccent: Color(0xFFF3F1EC),
-    darkOnAccent: Color(0xFF0A0A0D),
-    darkGlow: Color(0xFF8B92A8),
-    lightAccent: Color(0xFF141519),
+    darkAccent: Color(0xFFD9D8D3),
+    darkOnAccent: Color(0xFF101114),
+    darkGlow: Color(0xFF8C909C),
+    lightAccent: Color(0xFF3E414A),
     lightOnAccent: Color(0xFFF6F5F1),
-    lightGlow: Color(0xFF6B6F7E),
+    lightGlow: Color(0xFF8A8E99),
   ),
   champagne(
     id: 'champagne',
     label: 'Шампань',
-    darkAccent: Color(0xFFE9C783),
-    darkOnAccent: Color(0xFF161108),
-    darkGlow: Color(0xFFC49244),
-    lightAccent: Color(0xFF8C621D),
+    darkAccent: Color(0xFFD6BE96),
+    darkOnAccent: Color(0xFF18140E),
+    darkGlow: Color(0xFF9F8967),
+    lightAccent: Color(0xFF8A6F46),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFFD5AB62),
+    lightGlow: Color(0xFFC2A982),
   ),
-  amber(
-    id: 'amber',
-    label: 'Янтарь',
-    darkAccent: Color(0xFFFFA85C),
-    darkOnAccent: Color(0xFF1C0E03),
-    darkGlow: Color(0xFFC96818),
-    lightAccent: Color(0xFFC25E0C),
+  rosewood(
+    id: 'rosewood',
+    label: 'Пыльная роза',
+    darkAccent: Color(0xFFD49EA4),
+    darkOnAccent: Color(0xFF1C1012),
+    darkGlow: Color(0xFF9E6E74),
+    lightAccent: Color(0xFF8C535A),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFFEC9B52),
+    lightGlow: Color(0xFFC49298),
   ),
-  crimson(
-    id: 'crimson',
-    label: 'Кармин',
-    darkAccent: Color(0xFFFA586A),
-    darkOnAccent: Color(0xFFFFFFFF),
-    darkGlow: Color(0xFFB52E44),
-    lightAccent: Color(0xFFD9263F),
+  indigo(
+    id: 'indigo',
+    label: 'Дымчатый индиго',
+    darkAccent: Color(0xFFA9A6D4),
+    darkOnAccent: Color(0xFF11101E),
+    darkGlow: Color(0xFF7470A3),
+    lightAccent: Color(0xFF56528A),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFFEB6E7F),
+    lightGlow: Color(0xFF9895C4),
   ),
-  fuchsia(
-    id: 'fuchsia',
-    label: 'Фуксия',
-    darkAccent: Color(0xFFF266C8),
-    darkOnAccent: Color(0xFF1D0417),
-    darkGlow: Color(0xFFB8308F),
-    lightAccent: Color(0xFFB3248B),
+  slate(
+    id: 'slate',
+    label: 'Грифельный',
+    darkAccent: Color(0xFF9BB4CC),
+    darkOnAccent: Color(0xFF0D141C),
+    darkGlow: Color(0xFF6A839C),
+    lightAccent: Color(0xFF47637D),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFFDE70C1),
+    lightGlow: Color(0xFF8CA5BD),
   ),
-  lavender(
-    id: 'lavender',
-    label: 'Лаванда',
-    darkAccent: Color(0xFFB294FF),
-    darkOnAccent: Color(0xFF120829),
-    darkGlow: Color(0xFF7348C9),
-    lightAccent: Color(0xFF5E3BC2),
+  sage(
+    id: 'sage',
+    label: 'Шалфей',
+    darkAccent: Color(0xFFA3BDA8),
+    darkOnAccent: Color(0xFF0E1710),
+    darkGlow: Color(0xFF6E8A74),
+    lightAccent: Color(0xFF4B6B52),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFF9C80E8),
-  ),
-  cobalt(
-    id: 'cobalt',
-    label: 'Кобальт',
-    darkAccent: Color(0xFF6BA8FF),
-    darkOnAccent: Color(0xFF071329),
-    darkGlow: Color(0xFF2E63C4),
-    lightAccent: Color(0xFF1F52B3),
-    lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFF6697EA),
-  ),
-  azure(
-    id: 'azure',
-    label: 'Лазурь',
-    darkAccent: Color(0xFF56D2F5),
-    darkOnAccent: Color(0xFF041A24),
-    darkGlow: Color(0xFF1C84AB),
-    lightAccent: Color(0xFF0F7494),
-    lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFF63BEE0),
+    lightGlow: Color(0xFF91AB96),
   ),
   emerald(
     id: 'emerald',
-    label: 'Изумруд',
-    darkAccent: Color(0xFF5AD9A4),
-    darkOnAccent: Color(0xFF061B12),
-    darkGlow: Color(0xFF268961),
-    lightAccent: Color(0xFF19754F),
+    label: 'Мягкий изумруд',
+    darkAccent: Color(0xFF8CC2B4),
+    darkOnAccent: Color(0xFF0C1815),
+    darkGlow: Color(0xFF5A9183),
+    lightAccent: Color(0xFF396E61),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFF56B78B),
-  ),
-  mint(
-    id: 'mint',
-    label: 'Мята',
-    darkAccent: Color(0xFF6FF2DC),
-    darkOnAccent: Color(0xFF041F1A),
-    darkGlow: Color(0xFF239E8C),
-    lightAccent: Color(0xFF0D7A69),
-    lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFF62C7B7),
+    lightGlow: Color(0xFF80B2A5),
   );
 
   const AziStudioAccent({
@@ -123,12 +95,65 @@ enum AziStudioAccent {
   final Color lightOnAccent;
   final Color lightGlow;
 
+  static final RegExp _hexReg = RegExp(r'^#[0-9a-fA-F]{6}$');
+
+  static bool isCustomHex(String? raw) {
+    final norm = raw?.trim() ?? '';
+    return _hexReg.hasMatch(norm);
+  }
+
+  /// Clamps an HSL hue into Azi Player's smooth muted studio tone.
+  static Color mutedFromHue(double hue, {required bool isDark}) {
+    final h = ((hue % 360.0) + 360.0) % 360.0;
+    final sat = isDark ? 0.28 : 0.26;
+    final light = isDark ? 0.72 : 0.40;
+    return HSLColor.fromAHSL(1.0, h, sat, light).toColor();
+  }
+
+  /// Clamps an arbitrary color into the tasteful muted `#RRGGBB` palette space.
+  static String toMutedHex(Color color) {
+    final hsl = HSLColor.fromColor(color);
+    final sat = hsl.saturation.clamp(0.14, 0.34);
+    final light = hsl.lightness.clamp(0.56, 0.76);
+    final clamped = HSLColor.fromAHSL(1.0, hsl.hue, sat, light).toColor();
+    final r = (clamped.r * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final g = (clamped.g * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final b = (clamped.b * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    return '#$r$g$b'.toLowerCase();
+  }
+
+  static Color? parseHex(String? raw) {
+    final norm = raw?.trim() ?? '';
+    if (!_hexReg.hasMatch(norm)) return null;
+    final val = int.tryParse(norm.substring(1), radix: 16);
+    if (val == null) return null;
+    return Color(0xFF000000 | val);
+  }
+
   static AziStudioAccent fromId(String? raw) {
     final norm = raw?.trim().toLowerCase();
     for (final item in values) {
       if (item.id == norm) return item;
     }
-    return AziStudioAccent.platinum;
+    // Map legacy ids smoothly without jarring fallbacks.
+    switch (norm) {
+      case 'amber':
+        return AziStudioAccent.champagne;
+      case 'crimson':
+      case 'fuchsia':
+        return AziStudioAccent.rosewood;
+      case 'lavender':
+      case 'plum':
+        return AziStudioAccent.indigo;
+      case 'cobalt':
+      case 'azure':
+      case 'graphite':
+        return AziStudioAccent.slate;
+      case 'mint':
+        return AziStudioAccent.emerald;
+      default:
+        return AziStudioAccent.platinum;
+    }
   }
 }
 
@@ -138,8 +163,8 @@ class AziSprings {
 
   static const SpringDescription sheetExpand = SpringDescription(
     mass: 1.0,
-    stiffness: 310.0,
-    damping: 28.0,
+    stiffness: 290.0,
+    damping: 31.0,
   );
 
   static const SpringDescription coverBounce = SpringDescription(
@@ -155,9 +180,9 @@ class AziSprings {
   );
 
   static const SpringDescription dockPill = SpringDescription(
-    mass: 0.72,
-    stiffness: 420.0,
-    damping: 20.5,
+    mass: 0.78,
+    stiffness: 430.0,
+    damping: 30.0,
   );
 
   static const SpringDescription railPill = SpringDescription(
@@ -243,53 +268,109 @@ class AziStudioColors {
   final Color warning;
   final Color scrim;
 
-  factory AziStudioColors.dark(AziStudioAccent accentPalette) => AziStudioColors(
-        isDark: true,
-        background: const Color(0xFF08080B),
-        panel: const Color(0xFF121318),
-        panelElevated: const Color(0xFF1C1E26),
-        panelSubtle: const Color(0xFF161820),
-        glassTop: const Color(0xF01C1E26),
-        glassBottom: const Color(0xF0121318),
-        glassBorder: const Color(0x2BFFFFFF),
-        hairline: const Color(0x14FFFFFF),
-        hairlineStrong: const Color(0x26FFFFFF),
-        textPrimary: const Color(0xFFF6F5F1),
-        textSecondary: const Color(0xFFB5B8C6),
-        textMuted: const Color(0xFF838798),
-        accent: accentPalette.darkAccent,
-        onAccent: accentPalette.darkOnAccent,
-        accentGlow: accentPalette.darkGlow,
-        danger: const Color(0xFFFF6B73),
-        dangerSurface: const Color(0xFF2B1317),
-        success: const Color(0xFF5AD9A4),
-        warning: const Color(0xFFF2C264),
-        scrim: const Color(0xCC040407),
-      );
+  factory AziStudioColors.dark(
+    AziStudioAccent accentPalette, {
+    Color? customHexColor,
+  }) {
+    final Color accent;
+    final Color onAccent;
+    final Color glow;
+    if (customHexColor != null) {
+      final hsl = HSLColor.fromColor(customHexColor);
+      accent = HSLColor.fromAHSL(
+        1.0,
+        hsl.hue,
+        hsl.saturation.clamp(0.14, 0.34),
+        hsl.lightness.clamp(0.64, 0.78),
+      ).toColor();
+      glow = HSLColor.fromAHSL(
+        1.0,
+        hsl.hue,
+        hsl.saturation.clamp(0.12, 0.30),
+        0.52,
+      ).toColor();
+      onAccent = const Color(0xFF101114);
+    } else {
+      accent = accentPalette.darkAccent;
+      onAccent = accentPalette.darkOnAccent;
+      glow = accentPalette.darkGlow;
+    }
+    return AziStudioColors(
+      isDark: true,
+      background: const Color(0xFF08080B),
+      panel: const Color(0xFF121318),
+      panelElevated: const Color(0xFF1C1E26),
+      panelSubtle: const Color(0xFF161820),
+      glassTop: const Color(0xF01C1E26),
+      glassBottom: const Color(0xF0121318),
+      glassBorder: const Color(0x2BFFFFFF),
+      hairline: const Color(0x14FFFFFF),
+      hairlineStrong: const Color(0x26FFFFFF),
+      textPrimary: const Color(0xFFF6F5F1),
+      textSecondary: const Color(0xFFB5B8C6),
+      textMuted: const Color(0xFF838798),
+      accent: accent,
+      onAccent: onAccent,
+      accentGlow: glow,
+      danger: const Color(0xFFE5787E),
+      dangerSurface: const Color(0xFF2B1317),
+      success: const Color(0xFF7BC4A4),
+      warning: const Color(0xFFD9B87A),
+      scrim: const Color(0xCC040407),
+    );
+  }
 
-  factory AziStudioColors.light(AziStudioAccent accentPalette) => AziStudioColors(
-        isDark: false,
-        background: const Color(0xFFF5F4F0),
-        panel: const Color(0xFFFFFFFF),
-        panelElevated: const Color(0xFFECEAE3),
-        panelSubtle: const Color(0xFFE6E3DB),
-        glassTop: const Color(0xF5FFFFFF),
-        glassBottom: const Color(0xF0F1EFE9),
-        glassBorder: const Color(0x1E0A0A0D),
-        hairline: const Color(0x120A0A0D),
-        hairlineStrong: const Color(0x240A0A0D),
-        textPrimary: const Color(0xFF111217),
-        textSecondary: const Color(0xFF4D505C),
-        textMuted: const Color(0xFF717585),
-        accent: accentPalette.lightAccent,
-        onAccent: accentPalette.lightOnAccent,
-        accentGlow: accentPalette.lightGlow,
-        danger: const Color(0xFFC22532),
-        dangerSurface: const Color(0xFFFAE6E8),
-        success: const Color(0xFF177A52),
-        warning: const Color(0xFFA87012),
-        scrim: const Color(0x990A0A0D),
-      );
+  factory AziStudioColors.light(
+    AziStudioAccent accentPalette, {
+    Color? customHexColor,
+  }) {
+    final Color accent;
+    final Color onAccent;
+    final Color glow;
+    if (customHexColor != null) {
+      final hsl = HSLColor.fromColor(customHexColor);
+      accent = HSLColor.fromAHSL(
+        1.0,
+        hsl.hue,
+        hsl.saturation.clamp(0.16, 0.34),
+        0.38,
+      ).toColor();
+      glow = HSLColor.fromAHSL(
+        1.0,
+        hsl.hue,
+        hsl.saturation.clamp(0.14, 0.28),
+        0.64,
+      ).toColor();
+      onAccent = const Color(0xFFFFFFFF);
+    } else {
+      accent = accentPalette.lightAccent;
+      onAccent = accentPalette.lightOnAccent;
+      glow = accentPalette.lightGlow;
+    }
+    return AziStudioColors(
+      isDark: false,
+      background: const Color(0xFFF5F4F0),
+      panel: const Color(0xFFFFFFFF),
+      panelElevated: const Color(0xFFECEAE3),
+      panelSubtle: const Color(0xFFE6E3DB),
+      glassTop: const Color(0xF5FFFFFF),
+      glassBottom: const Color(0xF0F1EFE9),
+      glassBorder: const Color(0x1E0A0A0D),
+      hairline: const Color(0x120A0A0D),
+      hairlineStrong: const Color(0x240A0A0D),
+      textPrimary: const Color(0xFF111217),
+      textSecondary: const Color(0xFF4D505C),
+      textMuted: const Color(0xFF717585),
+      accent: accent,
+      onAccent: onAccent,
+      accentGlow: glow,
+      danger: const Color(0xFFB33944),
+      dangerSurface: const Color(0xFFFAE6E8),
+      success: const Color(0xFF2E7358),
+      warning: const Color(0xFF966B2B),
+      scrim: const Color(0x990A0A0D),
+    );
+  }
 }
 
 class AziStudioTypography {
@@ -380,23 +461,39 @@ class AziStudioThemeData {
     required this.colors,
     required this.typography,
     required this.accentPalette,
+    this.rawPaletteId = 'platinum',
   });
 
   final AziStudioColors colors;
   final AziStudioTypography typography;
   final AziStudioAccent accentPalette;
+  final String rawPaletteId;
 
   factory AziStudioThemeData.build({
     required bool isDark,
     required AziStudioAccent accentPalette,
+    String? rawPaletteId,
   }) {
+    final customHex = AziStudioAccent.parseHex(rawPaletteId);
     final colors = isDark
-        ? AziStudioColors.dark(accentPalette)
-        : AziStudioColors.light(accentPalette);
+        ? AziStudioColors.dark(accentPalette, customHexColor: customHex)
+        : AziStudioColors.light(accentPalette, customHexColor: customHex);
     return AziStudioThemeData(
       colors: colors,
       typography: AziStudioTypography(colors),
       accentPalette: accentPalette,
+      rawPaletteId: rawPaletteId ?? accentPalette.id,
+    );
+  }
+
+  factory AziStudioThemeData.buildFromRaw({
+    required bool isDark,
+    required String rawPalette,
+  }) {
+    return AziStudioThemeData.build(
+      isDark: isDark,
+      accentPalette: AziStudioAccent.fromId(rawPalette),
+      rawPaletteId: rawPalette,
     );
   }
 }
@@ -429,6 +526,6 @@ class AziStudioTheme extends InheritedWidget {
   @override
   bool updateShouldNotify(covariant AziStudioTheme oldWidget) {
     return oldWidget.data.colors.isDark != data.colors.isDark ||
-        oldWidget.data.accentPalette != data.accentPalette;
+        oldWidget.data.rawPaletteId != data.rawPaletteId;
   }
 }

@@ -11,6 +11,7 @@ import '../widgets/azi_studio_icons.dart';
 import '../widgets/azi_studio_ui.dart';
 import '../widgets/azi_svg_icons.dart';
 import '../widgets/now_playing_sheet.dart';
+import '../widgets/online_music_sheet.dart';
 import 'call_screen.dart';
 import 'chat_tab.dart';
 import 'profile_tab.dart';
@@ -35,6 +36,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _smartCollection = 0; // 0=Все, 1=Недавние, 2=Любимые, 3=Редкие
   int _lastDirection = 1;
   bool _playerOpen = false;
+  bool _onlineOpen = false;
   Rect? _launchArtRect;
   final GlobalKey _miniArtKey = GlobalKey();
   final AziScrollVelocityTracker _songsVelocityTracker =
@@ -206,6 +208,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             onSelectSmartCollection: (idx) =>
                                 setState(() => _smartCollection = idx),
                             onOpenPlayer: _openPlayer,
+                            onOpenOnline: () =>
+                                setState(() => _onlineOpen = true),
                           ),
                           ChatTab(bridge: widget.bridge, state: state),
                           ProfileTab(bridge: widget.bridge, state: state),
@@ -292,6 +296,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     });
                   }
                 },
+              ),
+            ),
+
+          if (_onlineOpen)
+            Positioned.fill(
+              child: OnlineMusicSheet(
+                bridge: widget.bridge,
+                state: state,
+                onClose: () => setState(() => _onlineOpen = false),
               ),
             ),
 
@@ -535,6 +548,7 @@ class _StudioSongsTab extends StatelessWidget {
     required this.velocityTracker,
     required this.onSelectSmartCollection,
     required this.onOpenPlayer,
+    required this.onOpenOnline,
   });
 
   final AziBridgeController bridge;
@@ -544,6 +558,7 @@ class _StudioSongsTab extends StatelessWidget {
   final AziScrollVelocityTracker velocityTracker;
   final ValueChanged<int> onSelectSmartCollection;
   final VoidCallback onOpenPlayer;
+  final VoidCallback onOpenOnline;
 
   List<AudioTrackItem> _applySmartCollection(List<AudioTrackItem> source) {
     if (smartCollection == 0) return source;
@@ -611,6 +626,14 @@ class _StudioSongsTab extends StatelessWidget {
                         ],
                       ),
                     ),
+                    AziIconButton(
+                      icon: AziIconKind.headphones,
+                      semanticsLabel: 'Онлайн музыка и Spotify',
+                      backgroundColor: colors.panelElevated,
+                      borderColor: colors.hairline,
+                      onPressed: onOpenOnline,
+                    ),
+                    const SizedBox(width: 8),
                     AziIconButton(
                       icon: colors.isDark ? AziIconKind.sun : AziIconKind.moon,
                       semanticsLabel: 'Переключить тему',

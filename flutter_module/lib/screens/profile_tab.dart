@@ -58,7 +58,8 @@ class _ProfileTabState extends State<ProfileTab> {
     super.initState();
     AziOverlayCoordinator.instance.addListener(_onCoordinatorDismiss);
     if (widget.state.isGoogleUser) {
-      _runUserSearch('');
+      _searchResults = const [];
+      _hasSearched = false;
     }
   }
 
@@ -66,7 +67,10 @@ class _ProfileTabState extends State<ProfileTab> {
   void didUpdateWidget(covariant ProfileTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.state.isGoogleUser && widget.state.isGoogleUser) {
-      _runUserSearch(_userSearchCtrl.text);
+      setState(() {
+        _searchResults = const [];
+        _hasSearched = false;
+      });
     }
   }
 
@@ -114,11 +118,20 @@ class _ProfileTabState extends State<ProfileTab> {
 
   Future<void> _runUserSearch(String query) async {
     if (!widget.state.isGoogleUser) return;
+    final clean = query.trim().replaceFirst(RegExp(r'^@+'), '');
+    if (clean.length < 2) {
+      setState(() {
+        _searchResults = const [];
+        _hasSearched = false;
+        _searchingUsers = false;
+      });
+      return;
+    }
     setState(() {
       _searchingUsers = true;
       _hasSearched = true;
     });
-    final found = await widget.bridge.searchUsers(query);
+    final found = await widget.bridge.searchUsers(clean);
     if (!mounted) return;
     setState(() {
       _searchResults = found;
@@ -181,10 +194,7 @@ class _ProfileTabState extends State<ProfileTab> {
           );
     if (mounted) {
       setState(() {
-        _actionFeedback = err ??
-            (isAdmin
-                ? 'Никнейм закреплён за вашим профилем.'
-                : 'Заявка отправлена на проверку главному администратору.');
+        _actionFeedback = err ?? 'Никнейм сохранён.';
       });
     }
   }
@@ -285,10 +295,7 @@ class _ProfileTabState extends State<ProfileTab> {
                     final (status, msg) = await widget.bridge
                         .pickProfileMediaWithStatus(target: 'avatar');
                     if (!mounted) return;
-                    if (status == 'pending_review') {
-                      setState(() => _actionFeedback =
-                          'Аватар отправлен на проверку администратору.');
-                    } else if (status == 'success') {
+                    if (status == 'pending_review' || status == 'success') {
                       setState(() => _actionFeedback = 'Аватар обновлён.');
                     } else if (msg != null) {
                       setState(() => _actionFeedback = msg);
@@ -298,10 +305,7 @@ class _ProfileTabState extends State<ProfileTab> {
                     final (status, msg) = await widget.bridge
                         .pickProfileMediaWithStatus(target: 'banner');
                     if (!mounted) return;
-                    if (status == 'pending_review') {
-                      setState(() => _actionFeedback =
-                          'Баннер отправлен на проверку администратору.');
-                    } else if (status == 'success') {
+                    if (status == 'pending_review' || status == 'success') {
                       setState(() => _actionFeedback = 'Баннер обновлён.');
                     } else if (msg != null) {
                       setState(() => _actionFeedback = msg);
@@ -457,13 +461,13 @@ class _ProfileTabState extends State<ProfileTab> {
               if (state.isGoogleUser) ...<Widget>[
                 const SizedBox(height: 18),
                 _SectionContainer(
-                  title: 'Поиск пользователей',
-                  subtitle: 'Поиск по основному и дополнительным никнеймам',
+                  title: 'Поиск по никнейму',
+                  subtitle: 'Найти человека можно только по @никнейму',
                   child: Column(
                     children: <Widget>[
                       AziTextField(
                         controller: _userSearchCtrl,
-                        placeholder: 'Введите @никнейм или имя',
+                        placeholder: 'Введите @никнейм (от 2 символов)',
                         leadingIcon: AziIconKind.search,
                         trailing: AziIconButton(
                           icon: AziIconKind.arrowRight,
@@ -618,11 +622,25 @@ class _ProfileTabState extends State<ProfileTab> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            _inspectedBadge!.description,
-                            style: type.body.copyWith(
-                              color: colors.textSecondary,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                _inspectedBadge!.description,
+                                style: type.body.copyWith(
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                              if (_inspectedBadge!.grantedAtMs > 0) ...<Widget>[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Выдано: ${_formatBadgeDate(_inspectedBadge!.grantedAtMs)}',
+                                  style: type.caption.copyWith(
+                                    color: colors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ],
@@ -825,7 +843,7 @@ class _ProfileTabState extends State<ProfileTab> {
           ],
           const SizedBox(height: 16),
           AziButton(
-            label: isAdmin ? 'Закрепить сразу' : 'Отправить на модерацию',
+            label: isAdmin ? 'Закрепить сразу' : 'Сохранить никнейм',
             expanded: true,
             onPressed: () => _submitNicknameRequest(kind),
           ),
@@ -1020,8 +1038,10 @@ class _ProfileTabState extends State<ProfileTab> {
                                 width: 64,
                                 height: 64,
                                 fit: BoxFit.cover,
-                                cacheWidth: thumbPx,
-                                cacheHeight: thumbPx,
+                                cacheWidth:
+                                    isGifBytes(item.avatarBytes) ? null : thumbPx,
+                                cacheHeight:
+                                    isGifBytes(item.avatarBytes) ? null : thumbPx,
                                 gaplessPlayback: true,
                               ),
                             ),
@@ -1037,7 +1057,10 @@ class _ProfileTabState extends State<ProfileTab> {
                                         item.bannerBytes!,
                                         height: 64,
                                         fit: BoxFit.cover,
-                                        cacheHeight: thumbPx,
+                                        cacheHeight:
+                                            isGifBytes(item.bannerBytes)
+                                                ? null
+                                                : thumbPx,
                                         gaplessPlayback: true,
                                       ),
                                     )
@@ -1457,7 +1480,7 @@ class _NicknameRequestCard extends StatelessWidget {
     final statusLabel = switch (request.status) {
       'approved' => 'Одобрено',
       'rejected' => 'Отклонено',
-      _ => 'На модерации',
+      _ => 'Ожидает подтверждения',
     };
     final statusColor = switch (request.status) {
       'approved' => colors.success,
@@ -1516,4 +1539,11 @@ class _NicknameRequestCard extends StatelessWidget {
       ),
     );
   }
+}
+
+String _formatBadgeDate(int millis) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
+  final d = dt.day.toString().padLeft(2, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  return '$d.$m.${dt.year}';
 }

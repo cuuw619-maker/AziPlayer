@@ -138,51 +138,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                     right: 12,
                     child: Row(
                       children: <Widget>[
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: showPendingPreview
-                                ? Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xCC060609),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: const Color(0xCCF2B94B),
-                                        width: 0.9,
-                                      ),
-                                    ),
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        AziIcon(
-                                          AziIconKind.hourglass,
-                                          size: 13,
-                                          color: Color(0xFFF2B94B),
-                                        ),
-                                        SizedBox(width: 5),
-                                        Flexible(
-                                          child: Text(
-                                            'На проверке у администратора',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              color: Color(0xFFFFFFFF),
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ),
+                        const Expanded(child: SizedBox.shrink()),
                         if (widget.isOwnProfile) ...<Widget>[
                           const SizedBox(width: 8),
                           Row(
@@ -271,8 +227,13 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                     effectiveAvatarBytes,
                                     fit: BoxFit.cover,
                                     gaplessPlayback: true,
-                                    cacheWidth: avatarPx,
-                                    cacheHeight: avatarPx,
+                                    cacheWidth: isGifBytes(effectiveAvatarBytes)
+                                        ? null
+                                        : avatarPx,
+                                    cacheHeight:
+                                        isGifBytes(effectiveAvatarBytes)
+                                            ? null
+                                            : avatarPx,
                                   )
                                 : Center(
                                     child: Text(
@@ -369,6 +330,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                       isAdmin: p.isAdmin,
                       badgeDetails: p.badgeDetails,
                       iconSize: 20,
+                      onInspectBadge: widget.onInspectBadge,
                     ),
                   ],
                 ),
@@ -518,7 +480,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
           p.pendingBannerBytes!,
           fit: BoxFit.cover,
           gaplessPlayback: true,
-          cacheWidth: bannerCacheW,
+          cacheWidth: isGifBytes(p.pendingBannerBytes) ? null : bannerCacheW,
         );
       }
       if (p.pendingBannerKind == 'video') {
@@ -531,7 +493,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                 AziIcon(AziIconKind.videocam, size: 30, color: colors.accent),
                 const SizedBox(height: 6),
                 Text(
-                  'Видео-баннер на проверке',
+                  'Видео-баннер обновлён',
                   style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 12,
@@ -565,7 +527,7 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
         p.bannerBytes!,
         fit: BoxFit.cover,
         gaplessPlayback: true,
-        cacheWidth: bannerCacheW,
+        cacheWidth: isGifBytes(p.bannerBytes) ? null : bannerCacheW,
       );
     }
     return DecoratedBox(

@@ -54,7 +54,8 @@ class _ChatTabState extends State<ChatTab> {
 
   Future<void> _searchFriends(String query) async {
     final trimmed = query.trim();
-    if (!widget.state.isGoogleUser || trimmed.isEmpty) {
+    final clean = trimmed.replaceFirst(RegExp(r'^@+'), '');
+    if (!widget.state.isGoogleUser || clean.length < 2) {
       setState(() {
         _searchResults = const <PublicProfileModel>[];
         _hasSearched = false;
@@ -544,7 +545,7 @@ class _ChatTabState extends State<ChatTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Text(
-                    'После одобрения администратором эмодзи появится у всех в чате.',
+                    'Новое эмодзи сразу появится в вашей коллекции.',
                     style: type.caption.copyWith(color: colors.textSecondary),
                   ),
                   const SizedBox(height: 12),
@@ -576,9 +577,11 @@ class _ChatTabState extends State<ChatTab> {
                             if (!mounted) return;
                             setState(() {
                               _emojiSheetOpen = false;
-                              _feedback = status == 'pending_review'
-                                  ? 'Эмодзи отправлено на одобрение администратору.'
-                                  : (msg ?? 'Выбор отменён.');
+                              _feedback =
+                                  (status == 'pending_review' ||
+                                          status == 'success')
+                                      ? 'Эмодзи добавлено.'
+                                      : (msg ?? 'Выбор отменён.');
                             });
                           },
                   ),

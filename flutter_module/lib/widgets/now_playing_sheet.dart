@@ -80,6 +80,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   int _lastSleepSec = 0;
   bool _lastSleepEnd = false;
   String _lastShaderMode = 'auto';
+  int _lastLyricsOffsetMs = 0;
+  double _lastLyricsFontScale = 1.0;
+  bool _lastVisualizerEnabled = true;
+  bool _lastReactiveCoverEnabled = true;
 
   @override
   void initState() {
@@ -95,6 +99,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     _lastSleepSec = st.sleepTimerRemainingSec;
     _lastSleepEnd = st.sleepTimerEndOfTrack;
     _lastShaderMode = st.shaderMode;
+    _lastLyricsOffsetMs = st.lyricsOffsetMs;
+    _lastLyricsFontScale = st.lyricsFontScale;
+    _lastVisualizerEnabled = st.visualizerEnabled;
+    _lastReactiveCoverEnabled = st.reactiveCoverEnabled;
 
     _enterCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
     _lyricsCtrl = AnimationController(
@@ -178,11 +186,19 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final metaChanged = isFav != _lastFav ||
         st.sleepTimerRemainingSec != _lastSleepSec ||
         st.sleepTimerEndOfTrack != _lastSleepEnd ||
-        st.shaderMode != _lastShaderMode;
+        st.shaderMode != _lastShaderMode ||
+        st.lyricsOffsetMs != _lastLyricsOffsetMs ||
+        st.lyricsFontScale != _lastLyricsFontScale ||
+        st.visualizerEnabled != _lastVisualizerEnabled ||
+        st.reactiveCoverEnabled != _lastReactiveCoverEnabled;
     _lastFav = isFav;
     _lastSleepSec = st.sleepTimerRemainingSec;
     _lastSleepEnd = st.sleepTimerEndOfTrack;
     _lastShaderMode = st.shaderMode;
+    _lastLyricsOffsetMs = st.lyricsOffsetMs;
+    _lastLyricsFontScale = st.lyricsFontScale;
+    _lastVisualizerEnabled = st.visualizerEnabled;
+    _lastReactiveCoverEnabled = st.reactiveCoverEnabled;
 
     _syncFromBridge(initial: false);
     if ((trackChanged || metaChanged) && mounted) {
@@ -293,10 +309,11 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   void _updateActiveLyricLine(int posMs) {
     final lines = _lyrics?.lines;
     if (lines == null || lines.isEmpty || _lyrics?.mode == 'plain') return;
+    final adjPos = posMs + widget.bridge.state.lyricsOffsetMs;
 
     int found = -1;
     for (int i = 0; i < lines.length; i++) {
-      if (posMs >= lines[i].startMs) {
+      if (adjPos >= lines[i].startMs) {
         found = i;
       } else {
         break;
@@ -344,8 +361,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     _enterCtrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeInCubic,
+          duration: const Duration(milliseconds: 245),
+          curve: Curves.easeInOutCubic,
         )
         .whenComplete(() {
       if (mounted) widget.onClose();
@@ -446,27 +463,34 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   : targetArtRect;
               final flightRadius = _lerp(11.0, 26.0, t);
 
+              final liftY = sourceRect == null ? (1.0 - t) * 42.0 : 0.0;
+              final sheetScale =
+                  sourceRect == null ? (0.955 + t * 0.045) : (0.975 + t * 0.025);
               return Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
                   Opacity(
                     opacity: bgOpacity,
                     child: Transform.translate(
-                      offset: Offset(0, _sheetDragDy),
-                      child: AziAmbientBackdrop(
-                        colors: _backdropColors(colors),
-                        isDark: colors.isDark,
-                        glowIntensity: state.shaderOverrides.glowIntensity
-                            .clamp(0.45, 1.25),
-                        shaderMode: state.shaderMode,
-                        isPlaying: pb.isPlaying,
-                        energy: pb.isPlaying ? 0.62 : 0.25,
-                        wgslFrameCallback: widget.bridge.renderWgslGlowFrame,
-                        child: Opacity(
-                          opacity: showFlightArt
-                              ? ((t - 0.18) / 0.82).clamp(0.0, 1.0)
-                              : 1.0,
-                          child: content,
+                      offset: Offset(0, _sheetDragDy + liftY),
+                      child: Transform.scale(
+                        scale: sheetScale,
+                        alignment: Alignment.center,
+                        child: AziAmbientBackdrop(
+                          colors: _backdropColors(colors),
+                          isDark: colors.isDark,
+                          glowIntensity: state.shaderOverrides.glowIntensity
+                              .clamp(0.45, 1.25),
+                          shaderMode: state.shaderMode,
+                          isPlaying: pb.isPlaying,
+                          energy: pb.isPlaying ? 0.62 : 0.25,
+                          wgslFrameCallback: widget.bridge.renderWgslGlowFrame,
+                          child: Opacity(
+                            opacity: showFlightArt
+                                ? ((t - 0.16) / 0.84).clamp(0.0, 1.0)
+                                : 1.0,
+                            child: content,
+                          ),
                         ),
                       ),
                     ),
@@ -542,7 +566,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                   children: <Widget>[
                                     Text(
                                       _showLyrics
-                                          ? 'ТЕКСТ · SYNCLRC'
+                                          ? ((_lyrics?.sourceName.isNotEmpty == true)
+                                              ? 'ТЕКСТ · ${_lyrics!.sourceName.toUpperCase()}'
+                                              : 'ТЕКСТ · SYNCLRC')
                                           : 'СЕЙЧАС ИГРАЕТ',
                                       style: type.caption.copyWith(
                                         letterSpacing: 1.4,
@@ -672,7 +698,16 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 10),
+                            if (state.visualizerEnabled) ...<Widget>[
+                              const SizedBox(height: 8),
+                              _LiveSpectrumStrip(
+                                isPlaying: pb.isPlaying,
+                                accent: colors.accent,
+                                secondary: Color(_palette.dominantArgb),
+                              ),
+                              const SizedBox(height: 6),
+                            ] else
+                              const SizedBox(height: 10),
                           ],
 
                           // Isolated scrubber & tabular timers
@@ -891,7 +926,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     required AziStudioColors colors,
     required int cachePx,
   }) {
-    final isPlaying = widget.bridge.state.playback.isPlaying;
+    final st = widget.bridge.state;
+    final isPlaying = st.playback.isPlaying;
+    final reactive = st.reactiveCoverEnabled;
     return Center(
       child: GestureDetector(
         onHorizontalDragUpdate: (d) {
@@ -902,8 +939,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
           animation: Listenable.merge(<Listenable>[_coverPulseCtrl, _swipeCtrl]),
           builder: (context, child) {
             final wave = math.sin(_coverPulseCtrl.value * math.pi);
-            // Full size always (never shrinks on pause); subtle breathing micro-pulse.
-            final pulseScale = isPlaying ? 1.0 + wave * 0.014 : 1.0 + wave * 0.006;
+            final pulseScale = !reactive
+                ? 1.0
+                : (isPlaying ? 1.0 + wave * 0.018 : 1.0 + wave * 0.005);
             final dx = _swipeCtrl.value;
             final angle = (dx / 160.0) * 0.06;
             return Transform.translate(
@@ -926,7 +964,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 cachePx: cachePx,
                 borderRadius: 26,
                 shadowColor: Color(_palette.dominantArgb),
-                shadowStrength: isPlaying ? 0.56 : 0.36,
+                shadowStrength: reactive
+                    ? (isPlaying ? 0.62 : 0.34)
+                    : (isPlaying ? 0.42 : 0.28),
                 colors: colors,
               ),
             ),
@@ -1046,6 +1086,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                             final lyrics = _lyrics!;
                             final isPlain = lyrics.mode == 'plain';
                             final isKaraoke = lyrics.mode == 'karaoke';
+                            final lyricsOffset = widget.bridge.state.lyricsOffsetMs;
+                            final fontScale = widget.bridge.state.lyricsFontScale
+                                .clamp(0.8, 1.35);
                             final hasIntroGap = isKaraoke &&
                                 lyrics.lines.isNotEmpty &&
                                 lyrics.lines.first.startMs >= 2600;
@@ -1053,18 +1096,33 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                 lyrics.lines.length + (hasIntroGap ? 1 : 0);
                             final glowTint = Color(_palette.dominantArgb);
 
-                            final softGlowShadows = <Shadow>[
+                            final plainGlowShadows = <Shadow>[
                               Shadow(
                                 color: glowTint.withValues(
-                                  alpha: colors.isDark ? 0.34 : 0.18,
+                                  alpha: colors.isDark ? 0.36 : 0.18,
                                 ),
                                 blurRadius: 16,
                               ),
                               Shadow(
                                 color: colors.textPrimary.withValues(
-                                  alpha: colors.isDark ? 0.18 : 0.10,
+                                  alpha: colors.isDark ? 0.20 : 0.10,
                                 ),
                                 blurRadius: 6,
+                              ),
+                            ];
+
+                            final activeLineGlowShadows = <Shadow>[
+                              Shadow(
+                                color: colors.accent.withValues(
+                                  alpha: colors.isDark ? 0.55 : 0.28,
+                                ),
+                                blurRadius: 18,
+                              ),
+                              Shadow(
+                                color: colors.textPrimary.withValues(
+                                  alpha: colors.isDark ? 0.30 : 0.14,
+                                ),
+                                blurRadius: 8,
                               ),
                             ];
 
@@ -1081,7 +1139,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                   return ValueListenableBuilder<double>(
                                     valueListenable: _posMsNotifier,
                                     builder: (context, posDouble, _) {
-                                      final pos = posDouble.round();
+                                      final pos = posDouble.round() + lyricsOffset;
                                       final firstStart =
                                           lyrics.lines.first.startMs;
                                       if (pos >= firstStart) {
@@ -1107,11 +1165,19 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                 final LyricLine line = lyrics.lines[idx];
                                 final hasRealWords =
                                     isKaraoke && line.words.isNotEmpty;
+                                final adjNow =
+                                    _posMsNotifier.value.round() + lyricsOffset;
+                                final overlapsNow = !isPlain &&
+                                    line.endMs > line.startMs &&
+                                    adjNow >= line.startMs &&
+                                    adjNow <= line.endMs;
                                 final isActive =
-                                    !isPlain && idx == activeIdx;
+                                    !isPlain && (idx == activeIdx || overlapsNow);
                                 final isPast = !isPlain &&
                                     activeIdx >= 0 &&
-                                    idx < activeIdx;
+                                    idx < activeIdx &&
+                                    !overlapsNow;
+                                final isBgLine = line.isBackground;
                                 final nextStart = idx + 1 < lyrics.lines.length
                                     ? lyrics.lines[idx + 1].startMs
                                     : 0;
@@ -1124,11 +1190,18 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                 final key =
                                     _lineKeys.putIfAbsent(idx, GlobalKey.new);
 
-                                // Non-word-synced text stays calm and softly glowing
-                                // with zero background boxes, zero sweep, zero shifts.
-                                final textOpacity = !isKaraoke
-                                    ? (isPlain ? 0.94 : 0.88)
-                                    : (isPast ? 0.42 : 0.34);
+                                // Plain mode: entire text glows calmly with zero background box/shift.
+                                // Synced mode: active & overlapping lines glow brighter with zero background box.
+                                final double baseOpacity = isPlain
+                                    ? (isBgLine ? 0.68 : 0.94)
+                                    : isActive
+                                        ? (isBgLine ? 0.84 : 1.0)
+                                        : isPast
+                                            ? (isBgLine ? 0.30 : 0.42)
+                                            : (isBgLine ? 0.24 : 0.34);
+                                final double lineFontSize =
+                                    (isBgLine ? 16.5 : (!isKaraoke ? 21.5 : 24.0)) *
+                                        fontScale;
 
                                 return Column(
                                   key: key,
@@ -1141,18 +1214,21 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                           ? null
                                           : () {
                                               HapticFeedback.selectionClick();
-                                              _lastBridgePosMs = line.startMs;
+                                              final seekTarget =
+                                                  (line.startMs - lyricsOffset)
+                                                      .clamp(0, 1 << 30);
+                                              _lastBridgePosMs = seekTarget;
                                               _lastPosTimestamp = DateTime.now();
                                               _posMsNotifier.value =
-                                                  line.startMs.toDouble();
+                                                  seekTarget.toDouble();
                                               _activeLineNotifier.value = idx;
                                               _scrollToLine(idx);
-                                              widget.bridge.seekTo(line.startMs);
+                                              widget.bridge.seekTo(seekTarget);
                                             },
                                       child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 11,
-                                          horizontal: 6,
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: isBgLine ? 5 : 10,
+                                          horizontal: isBgLine ? 12 : 6,
                                         ),
                                         child: hasRealWords && isActive
                                             ? RepaintBoundary(
@@ -1164,33 +1240,50 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                                       _) {
                                                     return _DiagonalKaraokeLine(
                                                       line: line,
-                                                      posMs: posDouble.round(),
+                                                      posMs: posDouble.round() +
+                                                          lyricsOffset,
                                                       colors: colors,
+                                                      fontScale: fontScale,
                                                     );
                                                   },
                                                 ),
                                               )
                                             : AnimatedOpacity(
                                                 duration: const Duration(
-                                                  milliseconds: 260,
+                                                  milliseconds: 240,
                                                 ),
-                                                opacity: textOpacity,
-                                                child: Text(
-                                                  line.text,
-                                                  style: TextStyle(
-                                                    fontFamily:
-                                                        'PlusJakartaSans',
-                                                    fontSize:
-                                                        !isKaraoke ? 21 : 24,
-                                                    height: 1.32,
-                                                    fontWeight: FontWeight.w700,
-                                                    letterSpacing: -0.35,
-                                                    color: colors.textPrimary,
-                                                    shadows: !isKaraoke
-                                                        ? softGlowShadows
-                                                        : null,
-                                                  ),
-                                                ),
+                                                opacity: baseOpacity,
+                                                child: isPlain
+                                                    ? Text(
+                                                        line.text,
+                                                        style: TextStyle(
+                                                          fontFamily:
+                                                              'PlusJakartaSans',
+                                                          fontSize: lineFontSize,
+                                                          height: 1.32,
+                                                          fontWeight: isBgLine
+                                                              ? FontWeight.w500
+                                                              : FontWeight.w700,
+                                                          letterSpacing: -0.35,
+                                                          color: isBgLine
+                                                              ? colors
+                                                                  .textSecondary
+                                                              : colors
+                                                                  .textPrimary,
+                                                          shadows:
+                                                              plainGlowShadows,
+                                                        ),
+                                                      )
+                                                    : _InlineVocalSegmentsText(
+                                                        text: line.text,
+                                                        baseFontSize:
+                                                            lineFontSize,
+                                                        isLineBg: isBgLine,
+                                                        isActive: isActive,
+                                                        colors: colors,
+                                                        activeShadows:
+                                                            activeLineGlowShadows,
+                                                      ),
                                               ),
                                       ),
                                     ),
@@ -1198,7 +1291,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                       ValueListenableBuilder<double>(
                                         valueListenable: _posMsNotifier,
                                         builder: (context, posDouble, _) {
-                                          final pos = posDouble.round();
+                                          final pos =
+                                              posDouble.round() + lyricsOffset;
                                           if (pos < line.endMs ||
                                               pos >= nextStart) {
                                             return const SizedBox.shrink();
@@ -1494,21 +1588,25 @@ class _DiagonalKaraokeLine extends StatelessWidget {
     required this.line,
     required this.posMs,
     required this.colors,
+    this.fontScale = 1.0,
   });
 
   final LyricLine line;
   final int posMs;
   final AziStudioColors colors;
+  final double fontScale;
 
   @override
   Widget build(BuildContext context) {
+    final mainFontSize = (line.isBackground ? 17.5 : 24.5) * fontScale;
+    final bgWordFontSize = 16.5 * fontScale;
     final baseStyle = TextStyle(
       fontFamily: 'PlusJakartaSans',
-      fontSize: 25,
+      fontSize: mainFontSize,
       height: 1.32,
-      fontWeight: FontWeight.w700,
+      fontWeight: line.isBackground ? FontWeight.w500 : FontWeight.w800,
       letterSpacing: -0.4,
-      color: colors.textPrimary,
+      color: line.isBackground ? colors.textSecondary : colors.textPrimary,
     );
 
     if (line.words.isEmpty) {
@@ -1548,14 +1646,18 @@ class _DiagonalKaraokeLine extends StatelessWidget {
     return Wrap(
       spacing: 7,
       runSpacing: 5,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: groups.map<Widget>((group) {
         return Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: group.map<Widget>((LyricWord word) {
+            final bool isBg = line.isBackground || word.isBackground;
             final bool isActive = posMs >= word.startMs && posMs <= word.endMs;
             final bool isPast = posMs > word.endMs;
-            final double targetScale = isActive ? 1.075 : 1.0;
-            final double targetDy = isActive ? -2.4 : 0.0;
+            final double targetScale = isActive ? (isBg ? 1.04 : 1.075) : 1.0;
+            final double targetDy = isActive ? (isBg ? -1.0 : -2.4) : 0.0;
             final int dur = math.max(word.endMs - word.startMs, 1);
             final double wordProgress = isPast
                 ? 1.0
@@ -1563,21 +1665,31 @@ class _DiagonalKaraokeLine extends StatelessWidget {
                     ? ((posMs - word.startMs) / dur).clamp(0.0, 1.0)
                     : 0.0;
 
+            final wordStyle = baseStyle.copyWith(
+              fontSize: isBg ? bgWordFontSize : mainFontSize,
+              fontWeight: isBg ? FontWeight.w500 : FontWeight.w800,
+              color: isBg ? colors.textSecondary : colors.textPrimary,
+            );
+
             final Widget rendered = isActive
                 ? _DiagonalSweepText(
                     text: word.text,
                     progress: wordProgress,
-                    baseColor: colors.textPrimary.withValues(alpha: 0.42),
-                    litColor: colors.accent,
+                    baseColor: (isBg ? colors.textSecondary : colors.textPrimary)
+                        .withValues(alpha: isBg ? 0.34 : 0.42),
+                    litColor: isBg
+                        ? colors.accent.withValues(alpha: 0.84)
+                        : colors.accent,
                     glowColor: colors.textPrimary,
-                    style: baseStyle.copyWith(
+                    style: wordStyle.copyWith(
                       shadows: <Shadow>[
                         Shadow(
-                          color: colors.accent.withValues(alpha: 0.62),
-                          blurRadius: 18,
+                          color: colors.accent
+                              .withValues(alpha: isBg ? 0.42 : 0.62),
+                          blurRadius: isBg ? 12 : 18,
                         ),
                         Shadow(
-                          color: colors.textPrimary.withValues(alpha: 0.26),
+                          color: colors.textPrimary.withValues(alpha: 0.22),
                           blurRadius: 6,
                         ),
                       ],
@@ -1586,14 +1698,18 @@ class _DiagonalKaraokeLine extends StatelessWidget {
                 : AnimatedDefaultTextStyle(
                     duration: const Duration(milliseconds: 160),
                     curve: Curves.easeOutCubic,
-                    style: baseStyle.copyWith(
+                    style: wordStyle.copyWith(
                       color: isPast
-                          ? colors.accent
-                          : colors.textPrimary.withValues(alpha: 0.42),
+                          ? (isBg
+                              ? colors.accent.withValues(alpha: 0.78)
+                              : colors.accent)
+                          : (isBg ? colors.textSecondary : colors.textPrimary)
+                              .withValues(alpha: isBg ? 0.34 : 0.42),
                       shadows: isPast
                           ? <Shadow>[
                               Shadow(
-                                color: colors.accent.withValues(alpha: 0.24),
+                                color: colors.accent
+                                    .withValues(alpha: isBg ? 0.16 : 0.24),
                                 blurRadius: 10,
                               ),
                             ]
@@ -1620,6 +1736,172 @@ class _DiagonalKaraokeLine extends StatelessWidget {
           }).toList(growable: false),
         );
       }).toList(growable: false),
+    );
+  }
+}
+
+/// Renders line-synced text where `(текст)` background vocal segments appear
+/// smaller and softer than the lead vocal, with soft text-shadow glow on the
+/// active line and zero background box.
+class _InlineVocalSegmentsText extends StatelessWidget {
+  const _InlineVocalSegmentsText({
+    required this.text,
+    required this.baseFontSize,
+    required this.isLineBg,
+    required this.isActive,
+    required this.colors,
+    required this.activeShadows,
+  });
+
+  final String text;
+  final double baseFontSize;
+  final bool isLineBg;
+  final bool isActive;
+  final AziStudioColors colors;
+  final List<Shadow> activeShadows;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseStyle = TextStyle(
+      fontFamily: 'PlusJakartaSans',
+      fontSize: baseFontSize,
+      height: 1.32,
+      fontWeight: isLineBg
+          ? (isActive ? FontWeight.w600 : FontWeight.w500)
+          : (isActive ? FontWeight.w800 : FontWeight.w700),
+      letterSpacing: -0.35,
+      color: isLineBg
+          ? (isActive ? colors.textPrimary : colors.textSecondary)
+          : (isActive ? colors.textPrimary : colors.textPrimary.withValues(alpha: 0.9)),
+      shadows: isActive ? activeShadows : null,
+    );
+
+    if (isLineBg || !text.contains('(')) {
+      return Text(text, style: baseStyle);
+    }
+
+    final spans = <InlineSpan>[];
+    final reg = RegExp(r'\([^)]*\)');
+    int lastEnd = 0;
+    for (final m in reg.allMatches(text)) {
+      if (m.start > lastEnd) {
+        spans.add(TextSpan(text: text.substring(lastEnd, m.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: m.group(0),
+          style: baseStyle.copyWith(
+            fontSize: baseFontSize * 0.74,
+            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+            color: (isActive ? colors.textPrimary : colors.textSecondary)
+                .withValues(alpha: isActive ? 0.78 : 0.62),
+          ),
+        ),
+      );
+      lastEnd = m.end;
+    }
+    if (lastEnd < text.length) {
+      spans.add(TextSpan(text: text.substring(lastEnd)));
+    }
+
+    return Text.rich(
+      TextSpan(style: baseStyle, children: spans),
+    );
+  }
+}
+
+/// Compact reactive FFT-style spectrum visualizer strip for the Now Playing deck.
+class _LiveSpectrumStrip extends StatefulWidget {
+  const _LiveSpectrumStrip({
+    required this.isPlaying,
+    required this.accent,
+    required this.secondary,
+  });
+
+  final bool isPlaying;
+  final Color accent;
+  final Color secondary;
+
+  @override
+  State<_LiveSpectrumStrip> createState() => _LiveSpectrumStripState();
+}
+
+class _LiveSpectrumStripState extends State<_LiveSpectrumStrip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  final List<double> _smoothed = List<double>.filled(24, 0.14);
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    if (widget.isPlaying) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveSpectrumStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!widget.isPlaying && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 22,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) {
+          final phase = _ctrl.value * math.pi * 2.0;
+          final raw = List<double>.generate(24, (i) {
+            if (!widget.isPlaying) return 0.12;
+            final centerBias = 1.0 - ((i - 11.5).abs() / 13.5) * 0.55;
+            final w1 = (math.sin(phase * 2.0 + i * 0.55) + 1.0) * 0.5;
+            final w2 = (math.cos(phase * 3.0 - i * 0.85) + 1.0) * 0.5;
+            return (0.14 + (w1 * 0.58 + w2 * 0.28) * centerBias).clamp(0.10, 1.0);
+          });
+          // Neighbor-weighted smoothing matching Rust audio_fft.rs curve.
+          for (int i = 0; i < raw.length; i++) {
+            final prev = i > 0 ? raw[i - 1] : raw[i];
+            final next = i < raw.length - 1 ? raw[i + 1] : raw[i];
+            final weighted = prev * 0.2 + raw[i] * 0.6 + next * 0.2;
+            _smoothed[i] = _smoothed[i] * 0.72 + weighted * 0.28;
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List<Widget>.generate(_smoothed.length, (i) {
+              final t = i / (_smoothed.length - 1);
+              final barColor = Color.lerp(widget.accent, widget.secondary, t) ??
+                  widget.accent;
+              return Container(
+                width: 3.0,
+                height: (4.0 + _smoothed[i] * 17.0).clamp(4.0, 21.0),
+                decoration: BoxDecoration(
+                  color: barColor.withValues(
+                    alpha: widget.isPlaying ? (0.45 + _smoothed[i] * 0.5) : 0.24,
+                  ),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              );
+            }),
+          );
+        },
+      ),
     );
   }
 }

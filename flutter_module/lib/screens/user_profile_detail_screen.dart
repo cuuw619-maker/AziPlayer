@@ -505,6 +505,14 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                         textAlign: TextAlign.center,
                         style: type.body.copyWith(color: colors.textSecondary),
                       ),
+                      if (_inspectingBadge!.grantedAtMs > 0) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Выдано: ${_formatDetailBadgeDate(_inspectingBadge!.grantedAtMs)}',
+                          textAlign: TextAlign.center,
+                          style: type.caption.copyWith(color: colors.textMuted),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       AziButton(
                         label: 'Закрыть',
@@ -578,4 +586,11 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
       ),
     );
   }
+}
+
+String _formatDetailBadgeDate(int millis) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
+  final d = dt.day.toString().padLeft(2, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  return '$d.$m.${dt.year}';
 }

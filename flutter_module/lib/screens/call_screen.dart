@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 
 import '../bridge/azi_bridge.dart';
@@ -27,6 +30,8 @@ class CallScreen extends StatefulWidget {
 class _CallScreenState extends State<CallScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
+  Timer? _screenPollTimer;
+  Uint8List? _remoteScreenBytes;
   bool _hadCall = false;
   bool _popped = false;
 
@@ -39,10 +44,27 @@ class _CallScreenState extends State<CallScreen>
     )..repeat(reverse: true);
     final st = widget.bridge.state;
     _hadCall = st.activeCall != null || st.incomingCall != null;
+    _screenPollTimer = Timer.periodic(
+      const Duration(milliseconds: 420),
+      (_) => _pollRemoteScreen(),
+    );
+  }
+
+  Future<void> _pollRemoteScreen() async {
+    if (!mounted || !widget.bridge.state.remoteScreenActive) {
+      if (_remoteScreenBytes != null && mounted) {
+        setState(() => _remoteScreenBytes = null);
+      }
+      return;
+    }
+    final bytes = await widget.bridge.getRemoteScreenFrame();
+    if (!mounted || bytes == null || bytes.isEmpty) return;
+    setState(() => _remoteScreenBytes = bytes);
   }
 
   @override
   void dispose() {
+    _screenPollTimer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -290,6 +312,29 @@ class _CallScreenState extends State<CallScreen>
                                   ),
                                 ),
                               ],
+                              if (_remoteScreenBytes != null) ...<Widget>[
+                                const SizedBox(height: 16),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: Container(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 320,
+                                      maxHeight: 280,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.panel,
+                                      border: Border.all(
+                                        color: colors.hairlineStrong,
+                                      ),
+                                    ),
+                                    child: Image.memory(
+                                      _remoteScreenBytes!,
+                                      fit: BoxFit.contain,
+                                      gaplessPlayback: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 20),
@@ -364,6 +409,27 @@ class _CallScreenState extends State<CallScreen>
                                       ? colors.onAccent
                                       : colors.textPrimary,
                                   onTap: widget.bridge.toggleCallSpeaker,
+                                ),
+                                _CallCircleButton(
+                                  icon: state.callScreenSharing
+                                      ? AziIconKind.videocamOff
+                                      : AziIconKind.videocam,
+                                  label: state.callScreenSharing
+                                      ? 'Стоп экран'
+                                      : 'Экран',
+                                  backgroundColor: state.callScreenSharing
+                                      ? colors.accent
+                                      : colors.panelElevated,
+                                  foregroundColor: state.callScreenSharing
+                                      ? colors.onAccent
+                                      : colors.textPrimary,
+                                  onTap: () {
+                                    if (state.callScreenSharing) {
+                                      widget.bridge.stopScreenShare();
+                                    } else {
+                                      widget.bridge.startScreenShare();
+                                    }
+                                  },
                                 ),
                               ],
                             ),
