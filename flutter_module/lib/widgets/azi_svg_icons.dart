@@ -1,14 +1,21 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
-import 'package:material_ui/material_ui.dart';
-import '../bridge/azi_bridge.dart';
 
-/// Smooth slide + fade route transition across Azi Player screens.
+import 'package:flutter/physics.dart';
+import 'package:flutter/widgets.dart';
+
+import '../bridge/azi_bridge.dart';
+import '../theme/azi_studio_theme.dart';
+import 'azi_studio_icons.dart';
+import 'azi_studio_ui.dart';
+
+double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+/// Smooth spring slide + fade route transition across Azi Player screens.
 class AziSlidePageRoute<T> extends PageRouteBuilder<T> {
   AziSlidePageRoute({required WidgetBuilder builder})
       : super(
-          transitionDuration: const Duration(milliseconds: 300),
-          reverseTransitionDuration: const Duration(milliseconds: 240),
+          transitionDuration: const Duration(milliseconds: 280),
+          reverseTransitionDuration: const Duration(milliseconds: 220),
           pageBuilder: (context, _, __) => builder(context),
           transitionsBuilder: (context, anim, secondaryAnim, child) {
             final curved = CurvedAnimation(
@@ -30,7 +37,7 @@ class AziSlidePageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
-/// Verified SVG Seal Checkmark Icon (`assets/svg/ic_verified.svg`).
+/// Verified SVG Seal Checkmark Icon.
 class AziVerifiedCheckIcon extends StatelessWidget {
   const AziVerifiedCheckIcon({
     super.key,
@@ -99,7 +106,7 @@ class _VerifiedSealPainter extends CustomPainter {
     canvas.drawPath(seal, sealPaint);
 
     final checkPaint = Paint()
-      ..color = Colors.white
+      ..color = const Color(0xFFFFFFFF)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.3
       ..strokeCap = StrokeCap.round
@@ -120,7 +127,7 @@ class _VerifiedSealPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Chief Admin Crown-Shield SVG Icon (`assets/svg/ic_admin_shield.svg`).
+/// Chief Admin Crown-Shield Vector Icon.
 class AziAdminShieldIcon extends StatelessWidget {
   const AziAdminShieldIcon({
     super.key,
@@ -211,7 +218,7 @@ class _AdminShieldCrownPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Lyrics quote/spark SVG icon (`assets/svg/ic_lyrics.svg`).
+/// Lyrics quote/spark vector icon.
 class AziLyricsVectorIcon extends StatelessWidget {
   const AziLyricsVectorIcon({
     super.key,
@@ -226,82 +233,20 @@ class AziLyricsVectorIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _LyricsIconPainter(color: color, filled: filled),
-      ),
+    return AziIcon(
+      filled ? AziIconKind.lyricsFilled : AziIconKind.lyrics,
+      size: size,
+      color: color,
     );
   }
 }
 
-class _LyricsIconPainter extends CustomPainter {
-  const _LyricsIconPainter({required this.color, required this.filled});
-  final Color color;
-  final bool filled;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24.0;
-    canvas.save();
-    canvas.scale(s, s);
-
-    final rrect = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(3, 4, 18, 15),
-      const Radius.circular(4.5),
-    );
-    if (filled) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = color.withValues(alpha: 0.24)
-          ..style = PaintingStyle.fill
-          ..isAntiAlias = true,
-      );
-    }
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.85
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-    canvas.drawRRect(rrect, stroke);
-    canvas.drawLine(const Offset(7, 9.5), const Offset(15.5, 9.5), stroke);
-    canvas.drawLine(const Offset(7, 13.5), const Offset(12.2, 13.5), stroke);
-
-    final spark = Path()
-      ..moveTo(16.8, 12.2)
-      ..lineTo(17.4, 13.7)
-      ..lineTo(18.9, 14.3)
-      ..lineTo(17.4, 14.9)
-      ..lineTo(16.8, 16.4)
-      ..lineTo(16.2, 14.9)
-      ..lineTo(14.7, 14.3)
-      ..lineTo(16.2, 13.7)
-      ..close();
-    canvas.drawPath(
-      spark,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill
-        ..isAntiAlias = true,
-    );
-
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _LyricsIconPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.filled != filled;
-}
-
-/// E2EE Rust Security Lock Shield SVG Icon (`assets/svg/ic_e2ee_lock.svg`).
+/// E2EE Rust Security Lock Shield Vector Icon.
 class AziE2eeLockIcon extends StatelessWidget {
   const AziE2eeLockIcon({
     super.key,
     this.size = 18,
-    this.color = const Color(0xFF6CE0B3),
+    this.color = const Color(0xFF5AD9A4),
   });
 
   final double size;
@@ -386,7 +331,7 @@ class AziProfileInlineIcons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AziStudioTheme.colorsOf(context);
     final extraBadges = badgeDetails
         .where((b) => b.badgeId != 'admin')
         .take(3)
@@ -396,23 +341,23 @@ class AziProfileInlineIcons extends StatelessWidget {
     }
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [
-        if (verified || isAdmin) ...[
+      children: <Widget>[
+        if (verified || isAdmin) ...<Widget>[
           const SizedBox(width: 6),
           AziVerifiedCheckIcon(size: iconSize),
         ],
-        if (isAdmin) ...[
+        if (isAdmin) ...<Widget>[
           const SizedBox(width: 4),
           AziAdminShieldIcon(size: iconSize + 1),
         ],
-        for (final badge in extraBadges) ...[
+        for (final badge in extraBadges) ...<Widget>[
           const SizedBox(width: 4),
-          Tooltip(
-            message: badge.title,
+          Semantics(
+            label: badge.title,
             child: AziBadgeGlyph(
               iconKey: badge.iconKey,
               size: iconSize - 2,
-              color: scheme.primary,
+              color: colors.accent,
             ),
           ),
         ],
@@ -421,7 +366,7 @@ class AziProfileInlineIcons extends StatelessWidget {
   }
 }
 
-/// Live animated audio equalizer bars shown during active playback.
+/// Single-Canvas RepaintBoundary-isolated equalizer wave (zero nested AnimatedContainers).
 class AziEqualizerWave extends StatefulWidget {
   const AziEqualizerWave({
     super.key,
@@ -449,7 +394,7 @@ class _AziEqualizerWaveState extends State<AziEqualizerWave>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
+      duration: const Duration(milliseconds: 960),
     );
     if (widget.isPlaying) {
       _ctrl.repeat();
@@ -476,40 +421,70 @@ class _AziEqualizerWaveState extends State<AziEqualizerWave>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        return SizedBox(
-          height: widget.height,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: List.generate(widget.barCount, (i) {
-              final phase = (_ctrl.value * 2 * math.pi) + (i * 1.15);
-              final factor = widget.isPlaying
-                  ? (0.28 + 0.72 * ((math.sin(phase) + 1.0) / 2.0))
-                  : 0.24;
-              return Padding(
-                padding: EdgeInsets.only(right: i == widget.barCount - 1 ? 0 : 2.5),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 90),
-                  width: 3.0,
-                  height: (widget.height * factor).clamp(3.5, widget.height),
-                  decoration: BoxDecoration(
-                    color: widget.color,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              );
-            }),
+    final width = widget.barCount * 3.0 + math.max(widget.barCount - 1, 0) * 2.5;
+    return RepaintBoundary(
+      child: SizedBox(
+        width: width,
+        height: widget.height,
+        child: CustomPaint(
+          painter: _EqualizerPainter(
+            animation: _ctrl,
+            isPlaying: widget.isPlaying,
+            color: widget.color,
+            barCount: widget.barCount,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
 
-/// Renders either a Unicode emoji or an approved custom animated/static emoji (photo/GIF/video badge).
+class _EqualizerPainter extends CustomPainter {
+  _EqualizerPainter({
+    required this.animation,
+    required this.isPlaying,
+    required this.color,
+    required this.barCount,
+  }) : super(repaint: animation);
+
+  final Animation<double> animation;
+  final bool isPlaying;
+  final Color color;
+  final int barCount;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    const barW = 3.0;
+    const gap = 2.5;
+    for (int i = 0; i < barCount; i++) {
+      final phase = (animation.value * 2 * math.pi) + (i * 1.18);
+      final factor = isPlaying
+          ? (0.26 + 0.74 * ((math.sin(phase) + 1.0) * 0.5))
+          : 0.24;
+      final h = (size.height * factor).clamp(3.2, size.height);
+      final x = i * (barW + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, size.height - h, barW, h),
+          const Radius.circular(1.5),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EqualizerPainter oldDelegate) {
+    return oldDelegate.isPlaying != isPlaying ||
+        oldDelegate.color != color ||
+        oldDelegate.barCount != barCount;
+  }
+}
+
+/// Renders either a Unicode emoji or an approved custom emoji (photo/GIF/video badge).
 class AziReactionGlyph extends StatelessWidget {
   const AziReactionGlyph({
     super.key,
@@ -524,26 +499,31 @@ class AziReactionGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
     if (value.startsWith('custom:')) {
       final id = value.substring('custom:'.length);
       final match = customEmojis.where((e) => e.emojiId == id).firstOrNull;
-      if (match != null && match.mediaBytes != null && match.mediaBytes!.isNotEmpty) {
+      if (match != null &&
+          match.mediaBytes != null &&
+          match.mediaBytes!.isNotEmpty) {
         if (match.mediaKind == 'video') {
           return Container(
             width: size,
             height: size,
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
+              color: colors.accent.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(size * 0.3),
             ),
             alignment: Alignment.center,
-            child: Icon(
-              Icons.auto_awesome_motion_rounded,
+            child: AziIcon(
+              AziIconKind.motion,
               size: size * 0.72,
-              color: Theme.of(context).colorScheme.primary,
+              color: colors.accent,
             ),
           );
         }
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final px = (size * dpr).round().clamp(24, 160);
         return ClipRRect(
           borderRadius: BorderRadius.circular(size * 0.25),
           child: Image.memory(
@@ -552,10 +532,16 @@ class AziReactionGlyph extends StatelessWidget {
             height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
+            cacheWidth: px,
+            cacheHeight: px,
           ),
         );
       }
-      return Icon(Icons.emoji_emotions_outlined, size: size);
+      return AziIcon(
+        AziIconKind.emoji,
+        size: size,
+        color: colors.textSecondary,
+      );
     }
     return Text(
       value,
@@ -564,7 +550,7 @@ class AziReactionGlyph extends StatelessWidget {
   }
 }
 
-/// Custom crisp Play <-> Pause vector morph painter (Apple Music / precision Swiss silhouette).
+/// Custom crisp Play <-> Pause vector morph painter (Apple Music silhouette).
 class AziPlayPauseVectorIcon extends StatefulWidget {
   const AziPlayPauseVectorIcon({
     super.key,
@@ -584,20 +570,13 @@ class AziPlayPauseVectorIcon extends StatefulWidget {
 class _AziPlayPauseVectorIconState extends State<AziPlayPauseVectorIcon>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _curved;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
+    _controller = AnimationController.unbounded(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
       value: widget.isPlaying ? 1.0 : 0.0,
-    );
-    _curved = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
     );
   }
 
@@ -605,11 +584,14 @@ class _AziPlayPauseVectorIconState extends State<AziPlayPauseVectorIcon>
   void didUpdateWidget(covariant AziPlayPauseVectorIcon oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isPlaying != widget.isPlaying) {
-      if (widget.isPlaying) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
+      _controller.animateWith(
+        SpringSimulation(
+          AziSprings.press,
+          _controller.value,
+          widget.isPlaying ? 1.0 : 0.0,
+          0.0,
+        ),
+      );
     }
   }
 
@@ -621,35 +603,33 @@ class _AziPlayPauseVectorIconState extends State<AziPlayPauseVectorIcon>
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: AnimatedBuilder(
-        animation: _curved,
-        builder: (context, _) {
-          return CustomPaint(
-            painter: _PlayPauseMorphPainter(
-              t: _curved.value,
-              color: widget.color,
-            ),
-          );
-        },
+    return RepaintBoundary(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: CustomPaint(
+          painter: _PlayPauseMorphPainter(
+            animation: _controller,
+            color: widget.color,
+          ),
+        ),
       ),
     );
   }
 }
 
 class _PlayPauseMorphPainter extends CustomPainter {
-  const _PlayPauseMorphPainter({
-    required this.t,
+  _PlayPauseMorphPainter({
+    required this.animation,
     required this.color,
-  });
+  }) : super(repaint: animation);
 
-  final double t;
+  final Animation<double> animation;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final t = animation.value.clamp(0.0, 1.0);
     final s = size.width / 48.0;
     canvas.save();
     canvas.scale(s, s);
@@ -660,17 +640,17 @@ class _PlayPauseMorphPainter extends CustomPainter {
       ..isAntiAlias = true;
 
     final pLeft = Path()
-      ..moveTo(lerpDouble(13.0, 12.5, t)!, lerpDouble(9.5, 10.0, t)!)
-      ..lineTo(lerpDouble(25.2, 20.5, t)!, lerpDouble(16.6, 10.0, t)!)
-      ..lineTo(lerpDouble(25.2, 20.5, t)!, lerpDouble(31.4, 38.0, t)!)
-      ..lineTo(lerpDouble(13.0, 12.5, t)!, lerpDouble(38.5, 38.0, t)!)
+      ..moveTo(_lerp(13.0, 12.5, t), _lerp(9.5, 10.0, t))
+      ..lineTo(_lerp(25.2, 20.5, t), _lerp(16.6, 10.0, t))
+      ..lineTo(_lerp(25.2, 20.5, t), _lerp(31.4, 38.0, t))
+      ..lineTo(_lerp(13.0, 12.5, t), _lerp(38.5, 38.0, t))
       ..close();
 
     final pRight = Path()
-      ..moveTo(lerpDouble(24.6, 27.5, t)!, lerpDouble(16.2, 10.0, t)!)
-      ..lineTo(lerpDouble(38.0, 35.5, t)!, lerpDouble(24.0, 10.0, t)!)
-      ..lineTo(lerpDouble(38.0, 35.5, t)!, lerpDouble(24.0, 38.0, t)!)
-      ..lineTo(lerpDouble(24.6, 27.5, t)!, lerpDouble(31.8, 38.0, t)!)
+      ..moveTo(_lerp(24.6, 27.5, t), _lerp(16.2, 10.0, t))
+      ..lineTo(_lerp(38.0, 35.5, t), _lerp(24.0, 10.0, t))
+      ..lineTo(_lerp(38.0, 35.5, t), _lerp(24.0, 38.0, t))
+      ..lineTo(_lerp(24.6, 27.5, t), _lerp(31.8, 38.0, t))
       ..close();
 
     final strokeSoft = Paint()
@@ -690,11 +670,11 @@ class _PlayPauseMorphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PlayPauseMorphPainter oldDelegate) {
-    return oldDelegate.t != t || oldDelegate.color != color;
+    return oldDelegate.color != color;
   }
 }
 
-/// Tactile double-chevron << / >> transport icon.
+/// Tactile double-chevron << / >> transport icon with spring impulse kick.
 class AziSkipTransportButton extends StatefulWidget {
   const AziSkipTransportButton({
     super.key,
@@ -717,26 +697,26 @@ class AziSkipTransportButton extends StatefulWidget {
 
 class _AziSkipTransportButtonState extends State<AziSkipTransportButton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _impulse;
+  late final AnimationController _shift;
   bool _pressed = false;
 
   @override
   void initState() {
     super.initState();
-    _impulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-    );
+    _shift = AnimationController.unbounded(vsync: this, value: 0.0);
   }
 
   @override
   void dispose() {
-    _impulse.dispose();
+    _shift.dispose();
     super.dispose();
   }
 
   void _trigger() {
-    _impulse.forward(from: 0.0);
+    final v = widget.isNext ? 55.0 : -55.0;
+    _shift.animateWith(
+      SpringSimulation(AziSprings.heartPop, 0.0, 0.0, v),
+    );
     widget.onTap();
   }
 
@@ -758,16 +738,14 @@ class _AziSkipTransportButtonState extends State<AziSkipTransportButton>
           height: 56,
           child: Center(
             child: AnimatedScale(
-              scale: _pressed ? 0.88 : 1.0,
-              duration: const Duration(milliseconds: 120),
+              scale: _pressed ? 0.86 : 1.0,
+              duration: const Duration(milliseconds: 110),
               curve: Curves.easeOutCubic,
               child: AnimatedBuilder(
-                animation: _impulse,
+                animation: _shift,
                 builder: (context, child) {
-                  final wave = math.sin(_impulse.value * math.pi);
-                  final shiftX = (widget.isNext ? 4.5 : -4.5) * wave;
                   return Transform.translate(
-                    offset: Offset(shiftX, 0),
+                    offset: Offset(_shift.value.clamp(-9.0, 9.0), 0),
                     child: child,
                   );
                 },
@@ -935,11 +913,17 @@ class _BadgeGlyphPainter extends CustomPainter {
           ..lineTo(19.5, 13.5);
         canvas.drawPath(arc, stroke);
         canvas.drawRRect(
-          RRect.fromRectAndRadius(const Rect.fromLTWH(3.5, 13, 3.6, 6.2), const Radius.circular(1.6)),
+          RRect.fromRectAndRadius(
+            const Rect.fromLTWH(3.5, 13, 3.6, 6.2),
+            const Radius.circular(1.6),
+          ),
           fill,
         );
         canvas.drawRRect(
-          RRect.fromRectAndRadius(const Rect.fromLTWH(16.9, 13, 3.6, 6.2), const Radius.circular(1.6)),
+          RRect.fromRectAndRadius(
+            const Rect.fromLTWH(16.9, 13, 3.6, 6.2),
+            const Radius.circular(1.6),
+          ),
           fill,
         );
         final check = Path()
@@ -959,7 +943,7 @@ class _BadgeGlyphPainter extends CustomPainter {
         canvas.drawCircle(const Offset(12, 12), 2.4, fill);
         break;
       case 'waveform':
-        const heights = [6.0, 12.0, 16.0, 10.0, 14.0];
+        const heights = <double>[6.0, 12.0, 16.0, 10.0, 14.0];
         for (int i = 0; i < heights.length; i++) {
           final x = 5.0 + i * 3.5;
           final h = heights[i];
@@ -1001,8 +985,8 @@ class _BadgeGlyphPainter extends CustomPainter {
   }
 }
 
-/// Interactive badge chip with subtle metallic highlight & reveal animation.
-class AziBadgeTile extends StatefulWidget {
+/// Interactive badge chip with zero idle sheen loop and crisp spring press.
+class AziBadgeTile extends StatelessWidget {
   const AziBadgeTile({
     super.key,
     required this.badge,
@@ -1015,86 +999,48 @@ class AziBadgeTile extends StatefulWidget {
   final bool isAdminHighlight;
 
   @override
-  State<AziBadgeTile> createState() => _AziBadgeTileState();
-}
-
-class _AziBadgeTileState extends State<AziBadgeTile>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _sheen;
-  bool _pressed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _sheen = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _sheen.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final isAdmin = widget.badge.badgeId == 'admin' || widget.isAdminHighlight;
-    final is100 = widget.badge.badgeId == 'listener_100';
+    final colors = AziStudioTheme.colorsOf(context);
+    final isAdmin = badge.badgeId == 'admin' || isAdminHighlight;
+    final is100 = badge.badgeId == 'listener_100';
 
     final accentColor = isAdmin
         ? const Color(0xFFF2B94B)
-        : (is100 ? const Color(0xFFE5C384) : scheme.onSurface);
+        : (is100 ? const Color(0xFFE5C384) : colors.accent);
 
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _pressed ? 0.96 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
-        child: AnimatedBuilder(
-          animation: _sheen,
-          builder: (context, child) {
-            return Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: accentColor.withValues(alpha: 0.25 + 0.15 * _sheen.value),
-                  width: 1,
-                ),
-              ),
-              child: child,
-            );
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AziBadgeGlyph(
-                iconKey: widget.badge.iconKey,
-                size: 18,
-                color: accentColor,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                widget.badge.title,
-                style: textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+    return AziSpringPress(
+      scaleDown: 0.94,
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: colors.panelElevated,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: accentColor.withValues(alpha: isAdmin || is100 ? 0.42 : 0.28),
+            width: 1,
           ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AziBadgeGlyph(
+              iconKey: badge.iconKey,
+              size: 18,
+              color: accentColor,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              badge.title,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12.5,
+                color: colors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );

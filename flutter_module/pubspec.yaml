@@ -1,5 +1,5 @@
 name: azi_flutter_module
-description: Dark Studio WidgetsApp UI with GLSL shaders, FRB v2 Rust core, and declarative Plugins for Azi Player.
+description: High-speed pure WidgetsApp UI with ambient gradients, spring physics, FRB v2 Rust core, and declarative Plugins for Azi Player.
 version: 0.0.3-beta+3
 
 environment:
@@ -9,7 +9,6 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_rust_bridge: 2.13.0
-  material_ui: ^1.11.1
 
 dev_dependencies:
   flutter_test:
@@ -20,9 +19,6 @@ flutter:
   uses-material-design: false
   assets:
     - assets/svg/
-  shaders:
-    - shaders/studio_glow.frag
-    - shaders/karaoke_fade.frag
   fonts:
     - family: PlusJakartaSans
       fonts:

@@ -1,13 +1,13 @@
 import 'package:flutter/widgets.dart';
 
-/// Accent palettes for Dark Studio and Light Alabaster modes.
+/// Accent palettes for Apple-Music-inspired Dark Studio & Light Alabaster modes.
 enum AziStudioAccent {
   platinum(
     id: 'platinum',
     label: 'Платина',
-    darkAccent: Color(0xFFEEECE6),
+    darkAccent: Color(0xFFF3F1EC),
     darkOnAccent: Color(0xFF0A0A0D),
-    darkGlow: Color(0xFF8E92A4),
+    darkGlow: Color(0xFF8B92A8),
     lightAccent: Color(0xFF141519),
     lightOnAccent: Color(0xFFF6F5F1),
     lightGlow: Color(0xFF6B6F7E),
@@ -15,7 +15,7 @@ enum AziStudioAccent {
   champagne(
     id: 'champagne',
     label: 'Шампань',
-    darkAccent: Color(0xFFE7C582),
+    darkAccent: Color(0xFFE9C783),
     darkOnAccent: Color(0xFF161108),
     darkGlow: Color(0xFFC49244),
     lightAccent: Color(0xFF8C621D),
@@ -25,19 +25,19 @@ enum AziStudioAccent {
   crimson(
     id: 'crimson',
     label: 'Кармин',
-    darkAccent: Color(0xFFEB7D88),
-    darkOnAccent: Color(0xFF1F060A),
-    darkGlow: Color(0xFFA83E4C),
-    lightAccent: Color(0xFFA32635),
+    darkAccent: Color(0xFFFA586A),
+    darkOnAccent: Color(0xFFFFFFFF),
+    darkGlow: Color(0xFFB52E44),
+    lightAccent: Color(0xFFD9263F),
     lightOnAccent: Color(0xFFFFFFFF),
-    lightGlow: Color(0xFFD86D78),
+    lightGlow: Color(0xFFEB6E7F),
   ),
   cobalt(
     id: 'cobalt',
     label: 'Кобальт',
-    darkAccent: Color(0xFF7CAEFF),
+    darkAccent: Color(0xFF6BA8FF),
     darkOnAccent: Color(0xFF071329),
-    darkGlow: Color(0xFF3A6EC4),
+    darkGlow: Color(0xFF2E63C4),
     lightAccent: Color(0xFF1F52B3),
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFF6697EA),
@@ -45,9 +45,9 @@ enum AziStudioAccent {
   emerald(
     id: 'emerald',
     label: 'Изумруд',
-    darkAccent: Color(0xFF6ED3A5),
+    darkAccent: Color(0xFF5AD9A4),
     darkOnAccent: Color(0xFF061B12),
-    darkGlow: Color(0xFF2E8C65),
+    darkGlow: Color(0xFF268961),
     lightAccent: Color(0xFF19754F),
     lightOnAccent: Color(0xFFFFFFFF),
     lightGlow: Color(0xFF56B78B),
@@ -82,33 +82,64 @@ enum AziStudioAccent {
   }
 }
 
-/// Shared spring physics constants for tactile studio transitions.
+/// Shared spring physics constants for tactile, zero-jank object motion.
 class AziSprings {
   AziSprings._();
 
   static const SpringDescription sheetExpand = SpringDescription(
     mass: 1.0,
-    stiffness: 290.0,
-    damping: 29.0,
+    stiffness: 310.0,
+    damping: 28.0,
   );
 
-  static const SpringDescription press = SpringDescription(
-    mass: 0.7,
-    stiffness: 520.0,
+  static const SpringDescription coverBounce = SpringDescription(
+    mass: 0.9,
+    stiffness: 360.0,
+    damping: 23.0,
+  );
+
+  static const SpringDescription coverSwipe = SpringDescription(
+    mass: 0.85,
+    stiffness: 340.0,
+    damping: 27.0,
+  );
+
+  static const SpringDescription dockPill = SpringDescription(
+    mass: 0.72,
+    stiffness: 440.0,
     damping: 30.0,
   );
 
+  static const SpringDescription tabSlide = SpringDescription(
+    mass: 0.88,
+    stiffness: 380.0,
+    damping: 31.0,
+  );
+
+  static const SpringDescription press = SpringDescription(
+    mass: 0.65,
+    stiffness: 580.0,
+    damping: 28.0,
+  );
+
+  static const SpringDescription heartPop = SpringDescription(
+    mass: 0.58,
+    stiffness: 460.0,
+    damping: 16.0,
+  );
+
   static const SpringDescription indicator = SpringDescription(
-    mass: 0.85,
+    mass: 0.82,
     stiffness: 420.0,
-    damping: 32.0,
+    damping: 31.0,
   );
 
   static const Curve smoothOut = Curves.easeOutCubic;
   static const Curve smoothInOut = Curves.easeInOutCubic;
 }
 
-/// Color tokens for the custom Dark Studio / Matte Alabaster design system.
+/// Color tokens for the pure WidgetsApp Dark Studio / Matte Alabaster design system.
+/// Includes frosted-surface tokens that simulate depth without costly BackdropFilter blur passes.
 class AziStudioColors {
   const AziStudioColors({
     required this.isDark,
@@ -116,6 +147,9 @@ class AziStudioColors {
     required this.panel,
     required this.panelElevated,
     required this.panelSubtle,
+    required this.glassTop,
+    required this.glassBottom,
+    required this.glassBorder,
     required this.hairline,
     required this.hairlineStrong,
     required this.textPrimary,
@@ -136,6 +170,9 @@ class AziStudioColors {
   final Color panel;
   final Color panelElevated;
   final Color panelSubtle;
+  final Color glassTop;
+  final Color glassBottom;
+  final Color glassBorder;
   final Color hairline;
   final Color hairlineStrong;
   final Color textPrimary;
@@ -152,42 +189,48 @@ class AziStudioColors {
 
   factory AziStudioColors.dark(AziStudioAccent accentPalette) => AziStudioColors(
         isDark: true,
-        background: const Color(0xFF0A0A0D),
-        panel: const Color(0xFF131419),
+        background: const Color(0xFF08080B),
+        panel: const Color(0xFF121318),
         panelElevated: const Color(0xFF1C1E26),
-        panelSubtle: const Color(0xFF171820),
+        panelSubtle: const Color(0xFF161820),
+        glassTop: const Color(0xF01C1E26),
+        glassBottom: const Color(0xF0121318),
+        glassBorder: const Color(0x2BFFFFFF),
         hairline: const Color(0x14FFFFFF),
-        hairlineStrong: const Color(0x28FFFFFF),
-        textPrimary: const Color(0xFFF5F4F0),
-        textSecondary: const Color(0xFFB3B5C2),
-        textMuted: const Color(0xFF838696),
+        hairlineStrong: const Color(0x26FFFFFF),
+        textPrimary: const Color(0xFFF6F5F1),
+        textSecondary: const Color(0xFFB5B8C6),
+        textMuted: const Color(0xFF838798),
         accent: accentPalette.darkAccent,
         onAccent: accentPalette.darkOnAccent,
         accentGlow: accentPalette.darkGlow,
-        danger: const Color(0xFFFF7A7A),
-        dangerSurface: const Color(0xFF281316),
-        success: const Color(0xFF6ED3A5),
-        warning: const Color(0xFFE9C46A),
-        scrim: const Color(0xCC050508),
+        danger: const Color(0xFFFF6B73),
+        dangerSurface: const Color(0xFF2B1317),
+        success: const Color(0xFF5AD9A4),
+        warning: const Color(0xFFF2C264),
+        scrim: const Color(0xCC040407),
       );
 
   factory AziStudioColors.light(AziStudioAccent accentPalette) => AziStudioColors(
         isDark: false,
-        background: const Color(0xFFF4F3EF),
+        background: const Color(0xFFF5F4F0),
         panel: const Color(0xFFFFFFFF),
-        panelElevated: const Color(0xFFECEAE4),
-        panelSubtle: const Color(0xFFE6E3DC),
-        hairline: const Color(0x140A0A0D),
-        hairlineStrong: const Color(0x260A0A0D),
-        textPrimary: const Color(0xFF121318),
-        textSecondary: const Color(0xFF4F515D),
-        textMuted: const Color(0xFF727583),
+        panelElevated: const Color(0xFFECEAE3),
+        panelSubtle: const Color(0xFFE6E3DB),
+        glassTop: const Color(0xF5FFFFFF),
+        glassBottom: const Color(0xF0F1EFE9),
+        glassBorder: const Color(0x1E0A0A0D),
+        hairline: const Color(0x120A0A0D),
+        hairlineStrong: const Color(0x240A0A0D),
+        textPrimary: const Color(0xFF111217),
+        textSecondary: const Color(0xFF4D505C),
+        textMuted: const Color(0xFF717585),
         accent: accentPalette.lightAccent,
         onAccent: accentPalette.lightOnAccent,
         accentGlow: accentPalette.lightGlow,
-        danger: const Color(0xFFBF2630),
-        dangerSurface: const Color(0xFFF9E6E8),
-        success: const Color(0xFF187A52),
+        danger: const Color(0xFFC22532),
+        dangerSurface: const Color(0xFFFAE6E8),
+        success: const Color(0xFF177A52),
         warning: const Color(0xFFA87012),
         scrim: const Color(0x990A0A0D),
       );
@@ -200,10 +243,10 @@ class AziStudioTypography {
 
   TextStyle get display => TextStyle(
         fontFamily: 'PlusJakartaSans',
-        fontSize: 30,
+        fontSize: 31,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.7,
-        height: 1.15,
+        letterSpacing: -0.75,
+        height: 1.12,
         color: colors.textPrimary,
       );
 
@@ -211,8 +254,8 @@ class AziStudioTypography {
         fontFamily: 'PlusJakartaSans',
         fontSize: 22,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.4,
-        height: 1.2,
+        letterSpacing: -0.45,
+        height: 1.18,
         color: colors.textPrimary,
       );
 
@@ -221,7 +264,7 @@ class AziStudioTypography {
         fontSize: 17,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.25,
-        height: 1.25,
+        height: 1.24,
         color: colors.textPrimary,
       );
 
@@ -229,8 +272,8 @@ class AziStudioTypography {
         fontFamily: 'PlusJakartaSans',
         fontSize: 15,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.1,
-        height: 1.25,
+        letterSpacing: -0.15,
+        height: 1.24,
         color: colors.textPrimary,
       );
 

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../bridge/azi_bridge.dart';
@@ -16,7 +16,11 @@ import 'chat_tab.dart';
 import 'plugins_tab.dart';
 import 'profile_tab.dart';
 
-/// Dark Studio 4-tab shell (`Песни`, `Чат`, `Плагины`, `Профиль`) built on pure WidgetsApp primitives.
+/// Pure WidgetsApp 4-tab shell (`Песни`, `Чат`, `Плагины`, `Профиль`) with:
+/// - Spring-driven sliding dock capsule & outline↔filled SF-Symbol-inspired icons
+/// - Directed horizontal slide tab switching (zero AnimatedOpacity saveLayer)
+/// - Shared-element cover flight rect handoff to NowPlayingSheet
+/// - Isolated playback-position updates (zero full-list rebuilds per tick)
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key, required this.bridge});
 
@@ -28,7 +32,10 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   int _tabIndex = 0; // 0=Песни, 1=Чат, 2=Плагины, 3=Профиль
+  int _lastDirection = 1;
   bool _playerOpen = false;
+  Rect? _launchArtRect;
+  final GlobalKey _miniArtKey = GlobalKey();
   late final TextEditingController _searchController;
   int _lastCelebratedNonce = 0;
   BadgeDetail? _celebratingBadge;
@@ -73,6 +80,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Rect? _captureMiniArtRect() {
+    final ctx = _miniArtKey.currentContext;
+    if (ctx == null) return null;
+    final renderBox = ctx.findRenderObject();
+    if (renderBox is! RenderBox || !renderBox.hasSize) return null;
+    final origin = renderBox.localToGlobal(Offset.zero);
+    return origin & renderBox.size;
+  }
+
+  void _openPlayer() {
+    if (widget.bridge.state.currentTrack == null) return;
+    setState(() {
+      _launchArtRect = _captureMiniArtRect();
+      _playerOpen = true;
+    });
+  }
+
+  void _selectTab(int idx) {
+    if (_tabIndex == idx) return;
+    setState(() {
+      _lastDirection = idx > _tabIndex ? 1 : -1;
+      _tabIndex = idx;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
@@ -80,10 +112,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final state = widget.bridge.state;
     final currentTrack = state.currentTrack;
     final chatBadgeCount = state.incomingChatRequests.length;
-    final adminBadgeCount = state.isChiefAdmin ? state.totalAdminPendingCount : 0;
+    final adminBadgeCount =
+        state.isChiefAdmin ? state.totalAdminPendingCount : 0;
     final safeMode = state.safeModeEnabled || AziCrashShield.instance.safeMode;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
-    final hasCallBanner = state.incomingCall != null || state.activeCall != null;
+    final hasCallBanner =
+        state.incomingCall != null || state.activeCall != null;
 
     return ColoredBox(
       color: colors.background,
@@ -107,7 +141,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             horizontal: 14,
                             vertical: 10,
                           ),
-                          onTap: () => setState(() => _tabIndex = 2),
+                          onTap: () => _selectTab(2),
                           child: Row(
                             children: <Widget>[
                               AziIcon(
@@ -121,7 +155,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   'Безопасный режим: плагины отключены',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: type.caption.copyWith(color: colors.danger),
+                                  style:
+                                      type.caption.copyWith(color: colors.danger),
                                 ),
                               ),
                               AziIcon(
@@ -154,17 +189,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     Expanded(
                       child: _StudioTabDeck(
                         activeIndex: _tabIndex,
+                        direction: _lastDirection,
                         backgroundColor: colors.background,
                         children: <Widget>[
                           _StudioSongsTab(
                             bridge: widget.bridge,
                             state: state,
                             searchController: _searchController,
-                            onOpenPlayer: () {
-                              if (state.currentTrack != null) {
-                                setState(() => _playerOpen = true);
-                              }
-                            },
+                            onOpenPlayer: _openPlayer,
                           ),
                           ChatTab(bridge: widget.bridge, state: state),
                           PluginsTab(bridge: widget.bridge),
@@ -178,7 +210,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
 
-          // Floating Mini-Player + 4-tab Dark Studio Dock
+          // Floating Mini-Player + 4-tab frosted dock (zero BackdropFilter blur)
           if (!keyboardOpen)
             Positioned(
               left: 0,
@@ -197,40 +229,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             child: _StudioMiniPlayer(
                               bridge: widget.bridge,
                               track: currentTrack,
-                              playback: state.playback,
-                              onTap: () => setState(() => _playerOpen = true),
+                              artKey: _miniArtKey,
+                              onTap: _openPlayer,
                             ),
                           ),
                         ),
-                      RepaintBoundary(
-                        child: AziDockNav(
-                          selectedIndex: _tabIndex,
-                          onSelected: (idx) {
-                            if (_tabIndex == idx) return;
-                            setState(() => _tabIndex = idx);
-                          },
-                          items: <AziDockTabItem>[
-                            const AziDockTabItem(
-                              icon: AziIconKind.music,
-                              label: 'Песни',
-                            ),
-                            AziDockTabItem(
-                              icon: AziIconKind.chat,
-                              label: 'Чат',
-                              badgeCount: chatBadgeCount,
-                            ),
-                            AziDockTabItem(
-                              icon: AziIconKind.plugins,
-                              label: 'Плагины',
-                              badgeCount: safeMode ? 1 : 0,
-                            ),
-                            AziDockTabItem(
-                              icon: AziIconKind.profile,
-                              label: 'Профиль',
-                              badgeCount: adminBadgeCount,
-                            ),
-                          ],
-                        ),
+                      AziDockNav(
+                        selectedIndex: _tabIndex,
+                        onSelected: _selectTab,
+                        items: <AziDockTabItem>[
+                          const AziDockTabItem(
+                            icon: AziIconKind.music,
+                            activeIcon: AziIconKind.musicFilled,
+                            label: 'Песни',
+                          ),
+                          AziDockTabItem(
+                            icon: AziIconKind.chat,
+                            activeIcon: AziIconKind.chatFilled,
+                            label: 'Чат',
+                            badgeCount: chatBadgeCount,
+                          ),
+                          AziDockTabItem(
+                            icon: AziIconKind.plugins,
+                            activeIcon: AziIconKind.pluginsFilled,
+                            label: 'Плагины',
+                            badgeCount: safeMode ? 1 : 0,
+                          ),
+                          AziDockTabItem(
+                            icon: AziIconKind.profile,
+                            activeIcon: AziIconKind.profileFilled,
+                            label: 'Профиль',
+                            badgeCount: adminBadgeCount,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -238,13 +269,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
 
-          // Fullscreen Now Playing + SyncLRC Karaoke overlay with spring transition
+          // Fullscreen Apple-Music-style Now Playing + SyncLRC Karaoke overlay
           if (_playerOpen && currentTrack != null)
             Positioned.fill(
               child: NowPlayingSheet(
                 bridge: widget.bridge,
+                sourceArtRect: _launchArtRect,
                 onClose: () {
-                  if (mounted) setState(() => _playerOpen = false);
+                  if (mounted) {
+                    setState(() {
+                      _playerOpen = false;
+                      _launchArtRect = null;
+                    });
+                  }
                 },
               ),
             ),
@@ -304,37 +341,77 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-class _StudioTabDeck extends StatelessWidget {
+/// Directed horizontal spring slide tab deck (zero offscreen AnimatedOpacity saveLayer).
+class _StudioTabDeck extends StatefulWidget {
   const _StudioTabDeck({
     required this.activeIndex,
+    required this.direction,
     required this.backgroundColor,
     required this.children,
   });
 
   final int activeIndex;
+  final int direction;
   final Color backgroundColor;
   final List<Widget> children;
 
   @override
+  State<_StudioTabDeck> createState() => _StudioTabDeckState();
+}
+
+class _StudioTabDeckState extends State<_StudioTabDeck>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _slideCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _slideCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StudioTabDeck oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      final startOffset = widget.direction >= 0 ? 28.0 : -28.0;
+      _slideCtrl.value = startOffset;
+      _slideCtrl.animateWith(
+        SpringSimulation(AziSprings.tabSlide, startOffset, 0.0, 0.0),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _slideCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: backgroundColor,
+      color: widget.backgroundColor,
       child: Stack(
         fit: StackFit.expand,
-        children: List<Widget>.generate(children.length, (i) {
-          final active = i == activeIndex;
+        children: List<Widget>.generate(widget.children.length, (i) {
+          final active = i == widget.activeIndex;
           return Offstage(
             offstage: !active,
             child: TickerMode(
               enabled: active,
-              child: ColoredBox(
-                color: backgroundColor,
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 210),
-                  curve: AziSprings.smoothOut,
-                  opacity: active ? 1.0 : 0.0,
-                  child: children[i],
-                ),
+              child: RepaintBoundary(
+                child: active
+                    ? AnimatedBuilder(
+                        animation: _slideCtrl,
+                        builder: (context, child) {
+                          return Transform.translate(
+                            offset: Offset(_slideCtrl.value, 0),
+                            child: child,
+                          );
+                        },
+                        child: widget.children[i],
+                      )
+                    : widget.children[i],
               ),
             ),
           );
@@ -396,7 +473,9 @@ class _StudioCallBanner extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    call.peerDisplayName.isNotEmpty ? call.peerDisplayName : 'Друг',
+                    call.peerDisplayName.isNotEmpty
+                        ? call.peerDisplayName
+                        : 'Друг',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: type.titleSm,
@@ -407,7 +486,7 @@ class _StudioCallBanner extends StatelessWidget {
             ),
             if (isRingingIncoming) ...<Widget>[
               AziIconButton(
-                icon: AziIconKind.close,
+                icon: AziIconKind.callEnd,
                 semanticsLabel: 'Отклонить',
                 color: colors.danger,
                 onPressed: () =>
@@ -426,7 +505,7 @@ class _StudioCallBanner extends StatelessWidget {
               ),
             ] else
               AziIconButton(
-                icon: AziIconKind.close,
+                icon: AziIconKind.callEnd,
                 semanticsLabel: 'Завершить звонок',
                 color: colors.danger,
                 onPressed: () => bridge.endActiveCall(callId: call.callId),
@@ -478,7 +557,7 @@ class _StudioSongsTab extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             state.hasAudioPermission
-                                ? '${state.tracks.length} треков · Dark Studio'
+                                ? '${state.tracks.length} треков · Lossless Audio'
                                 : 'Требуется доступ к аудиофайлам',
                             style: type.caption,
                           ),
@@ -557,7 +636,11 @@ class _StudioSongsTab extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      AziIcon(AziIconKind.music, size: 36, color: colors.accent),
+                      AziIcon(
+                        AziIconKind.music,
+                        size: 36,
+                        color: colors.accent,
+                      ),
                       const SizedBox(height: 12),
                       Text('Доступ к медиатеке', style: type.titleMd),
                       const SizedBox(height: 6),
@@ -651,13 +734,15 @@ class _StudioTrackRow extends StatelessWidget {
     final type = AziStudioTheme.typeOf(context);
 
     return AziSpringPress(
-      scaleDown: 0.985,
+      scaleDown: 0.982,
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 64),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         decoration: BoxDecoration(
-          color: isActive ? colors.panelElevated.withValues(alpha: 0.65) : null,
+          color: isActive
+              ? colors.accent.withValues(alpha: colors.isDark ? 0.10 : 0.08)
+              : null,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
@@ -695,12 +780,11 @@ class _StudioTrackRow extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(track.durationLabel, style: type.monoTimer),
-            AziIconButton(
-              icon: isFavorite ? AziIconKind.heartFilled : AziIconKind.heart,
-              iconSize: 17,
-              visualSize: 34,
-              color: isFavorite ? colors.accent : colors.textMuted,
-              semanticsLabel: 'В избранное',
+            AziPopHeartButton(
+              isFavorite: isFavorite,
+              size: 17,
+              activeColor: colors.accent,
+              inactiveColor: colors.textMuted,
               onPressed: onToggleFavorite,
             ),
           ],
@@ -710,101 +794,120 @@ class _StudioTrackRow extends StatelessWidget {
   }
 }
 
+/// Frosted-surface mini-player with zero BackdropFilter blur and isolated
+/// playback-progress notifier (never rebuilds the library list on ticks).
 class _StudioMiniPlayer extends StatelessWidget {
   const _StudioMiniPlayer({
     required this.bridge,
     required this.track,
-    required this.playback,
+    required this.artKey,
     required this.onTap,
   });
 
   final AziBridgeController bridge;
   final AudioTrackItem track;
-  final PlaybackState playback;
+  final GlobalKey artKey;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
     final type = AziStudioTheme.typeOf(context);
-    final durMs = math.max(
-      playback.durationMs > 0 ? playback.durationMs : track.durationMs,
-      1,
-    );
-    final progress = (playback.positionMs / durMs).clamp(0.0, 1.0);
 
     return AziSpringPress(
-      scaleDown: 0.98,
+      scaleDown: 0.975,
       onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: Container(
-            decoration: BoxDecoration(
-              color: colors.panelElevated.withValues(alpha: colors.isDark ? 0.88 : 0.94),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: colors.hairlineStrong),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[colors.glassTop, colors.glassBottom],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colors.glassBorder, width: 1),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: const Color(0xFF000000)
+                  .withValues(alpha: colors.isDark ? 0.36 : 0.08),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+              spreadRadius: -4,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                  child: Row(
-                    children: <Widget>[
-                      _TrackThumb(
-                        bridge: bridge,
-                        track: track,
-                        size: 44,
-                        radius: 10,
-                        highlight: false,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.titleSm,
-                            ),
-                            const SizedBox(height: 1),
-                            Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.caption,
-                            ),
-                          ],
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    key: artKey,
+                    child: _TrackThumb(
+                      bridge: bridge,
+                      track: track,
+                      size: 46,
+                      radius: 11,
+                      highlight: false,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.titleSm,
                         ),
-                      ),
-                      AziIconButton(
-                        icon: playback.isPlaying
-                            ? AziIconKind.pause
-                            : AziIconKind.play,
+                        const SizedBox(height: 1),
+                        Text(
+                          track.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.caption,
+                        ),
+                      ],
+                    ),
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: bridge.isPlayingNotifier,
+                    builder: (context, isPlaying, _) {
+                      return AziIconButton(
+                        icon: isPlaying ? AziIconKind.pause : AziIconKind.play,
                         iconSize: 20,
-                        semanticsLabel:
-                            playback.isPlaying ? 'Пауза' : 'Воспроизвести',
+                        semanticsLabel: isPlaying ? 'Пауза' : 'Воспроизвести',
                         color: colors.textPrimary,
                         onPressed: bridge.togglePlayPause,
-                      ),
-                      AziIconButton(
-                        icon: AziIconKind.next,
-                        iconSize: 19,
-                        semanticsLabel: 'Следующий трек',
-                        color: colors.textPrimary,
-                        onPressed: bridge.skipNext,
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                ),
-                // Live hairline progress indicator along the bottom edge
-                SizedBox(
-                  height: 2,
+                  AziIconButton(
+                    icon: AziIconKind.next,
+                    iconSize: 19,
+                    semanticsLabel: 'Следующий трек',
+                    color: colors.textPrimary,
+                    onPressed: bridge.skipNext,
+                  ),
+                ],
+              ),
+            ),
+            ValueListenableBuilder<PlaybackState>(
+              valueListenable: bridge.playbackNotifier,
+              builder: (context, pb, _) {
+                final durMs = math.max<int>(
+                  pb.durationMs > 0 ? pb.durationMs : track.durationMs,
+                  1,
+                );
+                final progress = (pb.positionMs / durMs).clamp(0.0, 1.0);
+                return SizedBox(
+                  height: 2.5,
                   width: double.infinity,
                   child: Align(
                     alignment: Alignment.centerLeft,
@@ -813,10 +916,10 @@ class _StudioMiniPlayer extends StatelessWidget {
                       child: ColoredBox(color: colors.accent),
                     ),
                   ),
-                ),
-              ],
+                );
+              },
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -876,6 +979,9 @@ class _TrackThumbState extends State<_TrackThumb> {
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final px = (widget.size * dpr).round().clamp(64, 320);
+
     return Container(
       width: widget.size,
       height: widget.size,
@@ -894,12 +1000,16 @@ class _TrackThumbState extends State<_TrackThumb> {
               _bytes!,
               fit: BoxFit.cover,
               gaplessPlayback: true,
+              cacheWidth: px,
+              cacheHeight: px,
               errorBuilder: (_, __, ___) => Center(
-                child: AziIcon(AziIconKind.music, size: 18, color: colors.textMuted),
+                child:
+                    AziIcon(AziIconKind.music, size: 18, color: colors.textMuted),
               ),
             )
           : Center(
-              child: AziIcon(AziIconKind.music, size: 18, color: colors.textMuted),
+              child:
+                  AziIcon(AziIconKind.music, size: 18, color: colors.textMuted),
             ),
     );
   }

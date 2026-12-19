@@ -1,6 +1,10 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
+
 import '../bridge/azi_bridge.dart';
-import '../widgets/azi_svg_icons.dart';
+import '../theme/azi_studio_theme.dart';
+import 'azi_studio_icons.dart';
+import 'azi_studio_ui.dart';
+import 'azi_svg_icons.dart';
 
 class ProfileHeaderCard extends StatefulWidget {
   const ProfileHeaderCard({
@@ -89,51 +93,51 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
     final p = widget.profile;
     final progressTo100 = (p.fullListensCount / 100.0).clamp(0.0, 1.0);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final avatarPx = (80 * dpr).round().clamp(120, 360);
 
-    // Owner previews their pending avatar/banner; everyone else sees approved media
     final showPendingPreview = widget.isOwnProfile && p.hasPendingMedia;
-    final effectiveAvatarBytes =
-        (showPendingPreview &&
-                p.pendingAvatarBytes != null &&
-                p.pendingAvatarBytes!.isNotEmpty)
-            ? p.pendingAvatarBytes
-            : p.avatarBytes;
+    final effectiveAvatarBytes = (showPendingPreview &&
+            p.pendingAvatarBytes != null &&
+            p.pendingAvatarBytes!.isNotEmpty)
+        ? p.pendingAvatarBytes
+        : p.avatarBytes;
+
+    final initial = p.displayName.trim().isEmpty
+        ? 'A'
+        : String.fromCharCode(p.displayName.trim().runes.first).toUpperCase();
 
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
+        color: colors.panel,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: scheme.outlineVariant, width: 0.9),
+        border: Border.all(color: colors.hairlineStrong, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Top Banner + Overlapping Avatar
+        children: <Widget>[
           SizedBox(
             height: 192,
             child: Stack(
               clipBehavior: Clip.none,
-              children: [
-                // Banner layer (Pending Preview / Video Loop / Image / Architectural Base)
+              children: <Widget>[
                 SizedBox(
                   height: 152,
                   width: double.infinity,
-                  child: _buildBannerSurface(scheme, showPendingPreview),
+                  child: _buildBannerSurface(colors, showPendingPreview, dpr),
                 ),
-
-                // Combined top banner overlay: pending-review badge + edit pills (prevents horizontal overlap)
                 if (showPendingPreview || widget.isOwnProfile)
                   Positioned(
                     top: 10,
                     left: 12,
                     right: 12,
                     child: Row(
-                      children: [
+                      children: <Widget>[
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerLeft,
@@ -144,20 +148,19 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                       vertical: 5,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.68),
+                                      color: const Color(0xCC060609),
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(
-                                        color: const Color(0xFFF2B94B)
-                                            .withValues(alpha: 0.8),
+                                        color: const Color(0xCCF2B94B),
                                         width: 0.9,
                                       ),
                                     ),
                                     child: const Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.hourglass_top_rounded,
-                                          size: 14,
+                                      children: <Widget>[
+                                        AziIcon(
+                                          AziIconKind.hourglass,
+                                          size: 13,
                                           color: Color(0xFFF2B94B),
                                         ),
                                         SizedBox(width: 5),
@@ -167,7 +170,8 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              color: Colors.white,
+                                              fontFamily: 'Inter',
+                                              color: Color(0xFFFFFFFF),
                                               fontSize: 11,
                                               fontWeight: FontWeight.w600,
                                             ),
@@ -179,26 +183,26 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                 : const SizedBox.shrink(),
                           ),
                         ),
-                        if (widget.isOwnProfile) ...[
+                        if (widget.isOwnProfile) ...<Widget>[
                           const SizedBox(width: 8),
                           Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: [
+                            children: <Widget>[
                               if (p.bannerKind != 'none' &&
                                   widget.onClearBanner != null)
                                 Padding(
                                   padding: const EdgeInsets.only(right: 6),
                                   child: _BannerActionPill(
-                                    icon: Icons.close_rounded,
-                                    tooltip: 'Убрать баннер',
+                                    icon: AziIconKind.close,
+                                    label: 'Убрать баннер',
                                     onTap: widget.isProcessingMedia
                                         ? null
                                         : widget.onClearBanner,
                                   ),
                                 ),
                               _BannerActionPill(
-                                icon: Icons.wallpaper_rounded,
-                                tooltip: 'Изменить баннер (фото или видео до 5с)',
+                                icon: AziIconKind.wallpaper,
+                                label: 'Изменить баннер',
                                 onTap: widget.isProcessingMedia
                                     ? null
                                     : widget.onPickBanner,
@@ -209,26 +213,25 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                       ],
                     ),
                   ),
-
-                // Media transcode indicator
                 if (widget.isProcessingMedia)
-                  Positioned.fill(
+                  const Positioned.fill(
                     bottom: 40,
                     child: ColoredBox(
-                      color: Colors.black.withValues(alpha: 0.48),
-                      child: const Center(
+                      color: Color(0x8A060609),
+                      child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
+                          children: <Widget>[
+                            AziSpinner(
+                              size: 24,
+                              color: Color(0xFFFFFFFF),
                             ),
                             SizedBox(height: 8),
                             Text(
                               'Сжатие медиа...',
                               style: TextStyle(
-                                color: Colors.white,
+                                fontFamily: 'Inter',
+                                color: Color(0xFFFFFFFF),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -238,8 +241,6 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                       ),
                     ),
                   ),
-
-                // Avatar overlapping bottom-left edge of banner
                 Positioned(
                   left: 18,
                   bottom: 0,
@@ -251,15 +252,15 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                           ? widget.onPickAvatar
                           : null,
                       child: Stack(
-                        children: [
+                        children: <Widget>[
                           Container(
                             width: 80,
                             height: 80,
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
+                              color: colors.panelElevated,
                               borderRadius: BorderRadius.circular(24),
                               border: Border.all(
-                                color: scheme.surfaceContainer,
+                                color: colors.panel,
                                 width: 4,
                               ),
                             ),
@@ -270,14 +271,14 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                     effectiveAvatarBytes,
                                     fit: BoxFit.cover,
                                     gaplessPlayback: true,
+                                    cacheWidth: avatarPx,
+                                    cacheHeight: avatarPx,
                                   )
                                 : Center(
                                     child: Text(
-                                      p.displayName.isNotEmpty
-                                          ? p.displayName[0].toUpperCase()
-                                          : 'A',
-                                      style: textTheme.headlineSmall?.copyWith(
-                                        color: scheme.primary,
+                                      initial,
+                                      style: type.titleLg.copyWith(
+                                        color: colors.accent,
                                       ),
                                     ),
                                   ),
@@ -290,18 +291,18 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                                 width: 26,
                                 height: 26,
                                 decoration: BoxDecoration(
-                                  color: scheme.primary,
+                                  color: colors.accent,
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color: scheme.surfaceContainer,
+                                    color: colors.panel,
                                     width: 2,
                                   ),
                                 ),
                                 alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.photo_camera_outlined,
-                                  size: 14,
-                                  color: scheme.onPrimary,
+                                child: AziIcon(
+                                  AziIconKind.camera,
+                                  size: 13,
+                                  color: colors.onAccent,
                                 ),
                               ),
                             ),
@@ -310,8 +311,6 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                     ),
                   ),
                 ),
-
-                // Edit name/bio action on bottom-right under banner (bounded away from avatar)
                 if (widget.isOwnProfile && widget.onEditProfileInfo != null)
                   Positioned(
                     left: 112,
@@ -319,58 +318,50 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                     bottom: 0,
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
+                      child: AziButton(
+                        label: 'Изменить',
+                        icon: AziIconKind.edit,
+                        variant: AziButtonVariant.secondary,
+                        compact: true,
                         onPressed: widget.onEditProfileInfo,
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(48, 40),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                        ),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text(
-                          'Изменить',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
                       ),
                     ),
                   ),
               ],
             ),
           ),
-
-          // Name, Inline SVG Verification + Admin Icons, Handles, Extra Nicknames Below, Bio
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+              children: <Widget>[
                 if (widget.isOwnProfile &&
-                    p.pendingMediaRejectedReason.isNotEmpty) ...[
+                    p.pendingMediaRejectedReason.isNotEmpty) ...<Widget>[
                   Container(
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: scheme.errorContainer.withValues(alpha: 0.45),
+                      color: colors.dangerSurface,
                       borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: colors.danger.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Text(
                       'Медиа отклонено: ${p.pendingMediaRejectedReason}',
-                      style: textTheme.bodySmall?.copyWith(color: scheme.error),
+                      style: type.caption.copyWith(color: colors.danger),
                     ),
                   ),
                 ],
                 Row(
-                  children: [
+                  children: <Widget>[
                     Flexible(
                       child: Text(
                         p.displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: textTheme.headlineSmall,
+                        style: type.titleLg,
                       ),
                     ),
                     AziProfileInlineIcons(
@@ -383,16 +374,16 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                 ),
                 const SizedBox(height: 4),
                 Row(
-                  children: [
+                  children: <Widget>[
                     Flexible(
                       child: Text(
                         p.handleLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyMedium?.copyWith(
+                        style: type.bodyMedium.copyWith(
                           color: p.primaryNickname != null
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
+                              ? colors.accent
+                              : colors.textSecondary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -401,14 +392,12 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                       AziProfileInlineIcons(
                         verified: p.verified,
                         isAdmin: p.isAdmin,
-                        badgeDetails: const [],
+                        badgeDetails: const <BadgeDetail>[],
                         iconSize: 15,
                       ),
                   ],
                 ),
-
-                // Extra nicknames rendered directly below primary nickname in slightly smaller font
-                if (p.extraNicknames.isNotEmpty) ...[
+                if (p.extraNicknames.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 3),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -418,10 +407,9 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                             padding: const EdgeInsets.only(top: 1.5),
                             child: Text(
                               '@$nick',
-                              style: textTheme.bodySmall?.copyWith(
+                              style: type.caption.copyWith(
                                 fontSize: 12.5,
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w500,
+                                color: colors.textSecondary,
                               ),
                             ),
                           ),
@@ -429,71 +417,66 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
                         .toList(growable: false),
                   ),
                 ],
-
-                if (p.bio.isNotEmpty) ...[
+                if (p.bio.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 10),
                   Text(
                     p.bio,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurface,
-                    ),
+                    style: type.body.copyWith(color: colors.textPrimary),
                   ),
                 ],
-
-                // Progress toward 100 full listens badge
                 const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
+                    color: colors.panelElevated,
                     borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: colors.hairline),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                    children: <Widget>[
                       Row(
-                        children: [
-                          Icon(
-                            Icons.headphones_rounded,
+                        children: <Widget>[
+                          AziIcon(
+                            AziIconKind.headphones,
                             size: 16,
-                            color: scheme.primary,
+                            color: colors.accent,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Полные прослушивания (≥95% без перемотки)',
-                              style: textTheme.labelMedium,
+                              style: type.caption.copyWith(
+                                color: colors.textSecondary,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             '${p.fullListensCount} / 100',
-                            style: textTheme.labelLarge?.copyWith(
-                              color: scheme.primary,
+                            style: type.monoTimer.copyWith(
+                              color: colors.accent,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: progressTo100,
-                          minHeight: 5,
-                          backgroundColor: scheme.surfaceContainer,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(scheme.primary),
-                        ),
+                      AziProgressBar(
+                        value: progressTo100,
+                        height: 5,
+                        color: colors.accent,
+                        trackColor: colors.panel,
+                        borderRadius: 3,
                       ),
                     ],
                   ),
                 ),
-
-                // Badges showcase
-                if (p.badgeDetails.isNotEmpty) ...[
+                if (p.badgeDetails.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 14),
                   Text(
                     'Значки (${p.badgeDetails.length})',
-                    style: textTheme.labelLarge,
+                    style: type.titleSm,
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -520,8 +503,13 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
     );
   }
 
-  Widget _buildBannerSurface(ColorScheme scheme, bool showPendingPreview) {
+  Widget _buildBannerSurface(
+    AziStudioColors colors,
+    bool showPendingPreview,
+    double dpr,
+  ) {
     final p = widget.profile;
+    final bannerCacheW = (420 * dpr).round().clamp(480, 1280);
     if (showPendingPreview) {
       if (p.pendingBannerKind == 'image' &&
           p.pendingBannerBytes != null &&
@@ -530,20 +518,26 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
           p.pendingBannerBytes!,
           fit: BoxFit.cover,
           gaplessPlayback: true,
+          cacheWidth: bannerCacheW,
         );
       }
       if (p.pendingBannerKind == 'video') {
         return DecoratedBox(
-          decoration: BoxDecoration(color: scheme.surfaceContainerHighest),
+          decoration: BoxDecoration(color: colors.panelElevated),
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.videocam_rounded, size: 32, color: scheme.primary),
-                const SizedBox(height: 4),
-                const Text(
+              children: <Widget>[
+                AziIcon(AziIconKind.videocam, size: 30, color: colors.accent),
+                const SizedBox(height: 6),
+                Text(
                   'Видео-баннер на проверке',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textSecondary,
+                  ),
                 ),
               ],
             ),
@@ -571,20 +565,21 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
         p.bannerBytes!,
         fit: BoxFit.cover,
         gaplessPlayback: true,
+        cacheWidth: bannerCacheW,
       );
     }
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: colors.panelElevated,
         border: Border(
-          bottom: BorderSide(color: scheme.outlineVariant, width: 0.8),
+          bottom: BorderSide(color: colors.hairline, width: 1),
         ),
       ),
       child: Center(
-        child: Icon(
-          Icons.graphic_eq_rounded,
+        child: AziIcon(
+          AziIconKind.graphicEq,
           size: 32,
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.32),
+          color: colors.textMuted.withValues(alpha: 0.35),
         ),
       ),
     );
@@ -594,29 +589,44 @@ class _ProfileHeaderCardState extends State<ProfileHeaderCard> {
 class _BannerActionPill extends StatelessWidget {
   const _BannerActionPill({
     required this.icon,
-    required this.tooltip,
+    required this.label,
     required this.onTap,
   });
 
-  final IconData icon;
-  final String tooltip;
+  final AziIconKind icon;
+  final String label;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.56),
-        borderRadius: BorderRadius.circular(20),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Center(
-              child: Icon(icon, size: 18, color: Colors.white),
+    return Semantics(
+      button: true,
+      label: label,
+      child: AziSpringPress(
+        scaleDown: 0.9,
+        enabled: onTap != null,
+        onTap: onTap,
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: const Color(0x9E060609),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0x38FFFFFF),
+                  width: 1,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: AziIcon(
+                icon,
+                size: 16,
+                color: const Color(0xFFFFFFFF),
+              ),
             ),
           ),
         ),

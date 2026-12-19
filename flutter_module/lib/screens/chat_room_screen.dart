@@ -1,7 +1,11 @@
-import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
 import '../bridge/azi_bridge.dart';
 import '../screens/call_screen.dart';
+import '../theme/azi_studio_theme.dart';
+import '../widgets/azi_studio_icons.dart';
+import '../widgets/azi_studio_ui.dart';
 import '../widgets/azi_svg_icons.dart';
 
 class ChatRoomScreen extends StatefulWidget {
@@ -32,10 +36,25 @@ class ChatRoomScreen extends StatefulWidget {
 
 class _ChatRoomScreenState extends State<ChatRoomScreen> {
   final TextEditingController _msgCtrl = TextEditingController();
+  final TextEditingController _reportReasonCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
+
   String? _errorText;
   bool _sending = false;
   int _lastMsgCount = 0;
+
+  // In-tree overlays (pure WidgetsApp, zero Material dialogs/sheets)
+  String? _safetyFingerprint;
+  bool _copiedFingerprint = false;
+  ChatMessageItem? _videoMessage;
+  ChatMessageItem? _reactionTarget;
+  ChatMessageItem? _reportTarget;
+
+  bool get _hasOverlay =>
+      _safetyFingerprint != null ||
+      _videoMessage != null ||
+      _reactionTarget != null ||
+      _reportTarget != null;
 
   @override
   void initState() {
@@ -50,8 +69,23 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   void dispose() {
     widget.bridge.closeChatRoom();
     _msgCtrl.dispose();
+    _reportReasonCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _closeTopOverlay() {
+    setState(() {
+      if (_reportTarget != null) {
+        _reportTarget = null;
+      } else if (_reactionTarget != null) {
+        _reactionTarget = null;
+      } else if (_videoMessage != null) {
+        _videoMessage = null;
+      } else if (_safetyFingerprint != null) {
+        _safetyFingerprint = null;
+      }
+    });
   }
 
   Future<void> _sendText() async {
@@ -127,183 +161,21 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     );
   }
 
-  void _showSafetyNumberDialog(String fingerprint) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            AziE2eeLockIcon(size: 22),
-            SizedBox(width: 10),
-            Expanded(child: Text('Сквозное шифрование (Rust)')),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Сообщения, голосовые и видео шифруются на устройстве через ядро Rust (X25519 + HKDF-SHA256 + AES-256-GCM). Сервер и администратор не имеют доступа к переписке.',
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Код безопасности беседы:',
-              style: Theme.of(ctx).textTheme.labelMedium,
-            ),
-            const SizedBox(height: 6),
-            SelectableText(
-              fingerprint.isNotEmpty ? fingerprint : 'Вычисляется...',
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    letterSpacing: 1.4,
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
-          ],
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Понятно'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _copySafetyFingerprint(String fingerprint) async {
+    if (fingerprint.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: fingerprint));
+    if (!mounted) return;
+    setState(() => _copiedFingerprint = true);
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedFingerprint = false);
+    });
   }
 
-  void _openVideoMessageDialog(ChatMessageItem msg) {
-    if (msg.mediaB64.isEmpty) return;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => _ChatVideoPlayerDialog(
-        bridge: widget.bridge,
-        message: msg,
-      ),
-    );
-  }
+  Future<void> _submitReport(ChatMessageItem msg) async {
+    final reason = _reportReasonCtrl.text;
+    _reportReasonCtrl.clear();
+    setState(() => _reportTarget = null);
 
-  void _showMessageLongPressMenu(ChatMessageItem msg, AziPlayerState state) {
-    const standardEmojis = ['❤️', '🔥', '👍', '😂', '🎵', '😭'];
-    final myUid = state.currentUid;
-    final currentMyReaction = myUid != null ? msg.reactions[myUid] : null;
-    final customEmojis = state.approvedCustomEmojis;
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) {
-        final scheme = Theme.of(ctx).colorScheme;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Реакция на сообщение',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final emoji in standardEmojis)
-                      _ReactionChoiceChip(
-                        selected: currentMyReaction == emoji,
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          widget.bridge.toggleChatReaction(
-                            chatId: widget.chatId,
-                            messageId: msg.messageId,
-                            reactionValue:
-                                currentMyReaction == emoji ? null : emoji,
-                          );
-                        },
-                        child: Text(emoji, style: const TextStyle(fontSize: 22)),
-                      ),
-                    for (final custom in customEmojis)
-                      _ReactionChoiceChip(
-                        selected: currentMyReaction == custom.reactionToken,
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          final tok = custom.reactionToken;
-                          widget.bridge.toggleChatReaction(
-                            chatId: widget.chatId,
-                            messageId: msg.messageId,
-                            reactionValue:
-                                currentMyReaction == tok ? null : tok,
-                          );
-                        },
-                        child: AziReactionGlyph(
-                          value: custom.reactionToken,
-                          customEmojis: customEmojis,
-                          size: 24,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Divider(),
-                ListTile(
-                  leading: Icon(Icons.flag_outlined, color: scheme.error),
-                  title: Text(
-                    'Пожаловаться на сообщение',
-                    style: TextStyle(color: scheme.error),
-                  ),
-                  subtitle: const Text(
-                    'В целях модерации приложенный фрагмент и причина будут переданы главному администратору.',
-                  ),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _showReportDialog(msg);
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showReportDialog(ChatMessageItem msg) async {
-    final reasonCtrl = TextEditingController();
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Пожаловаться администратору'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Чат защищён сквозным шифрованием. При отправке жалобы расшифрованный фрагмент этого сообщения и ваша причина будут отправлены главному администратору.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonCtrl,
-              maxLength: 300,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Причина жалобы',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Отправить жалобу'),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true) return;
     final preview = switch (msg.kind) {
       'voice' => '[Голосовое сообщение ${formatDurationMs(msg.mediaDurationMs)}]',
       'video' => '[Видеосообщение ${formatDurationMs(msg.mediaDurationMs)}]',
@@ -315,7 +187,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       reportedUid: msg.senderUid,
       messageKind: msg.kind,
       disclosedContentPreview: preview,
-      reason: reasonCtrl.text,
+      reason: reason,
     );
     if (!mounted) return;
     setState(() {
@@ -325,286 +197,584 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.bridge,
-      builder: (context, _) {
-        final state = widget.bridge.state;
-        final scheme = Theme.of(context).colorScheme;
-        final textTheme = Theme.of(context).textTheme;
-        final messages = state.activeChatMessages;
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
 
-        if (messages.length != _lastMsgCount) {
-          _lastMsgCount = messages.length;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (_scrollCtrl.hasClients) {
-              _scrollCtrl.animateTo(
-                _scrollCtrl.position.maxScrollExtent,
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-              );
-            }
-          });
-        }
+    return PopScope(
+      canPop: !_hasOverlay,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _hasOverlay) _closeTopOverlay();
+      },
+      child: AnimatedBuilder(
+        animation: widget.bridge,
+        builder: (context, _) {
+          final state = widget.bridge.state;
+          final messages = state.activeChatMessages;
 
-        final avatarBytes = widget.peerAvatarBytes;
+          if (messages.length != _lastMsgCount) {
+            _lastMsgCount = messages.length;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (_scrollCtrl.hasClients) {
+                _scrollCtrl.animateTo(
+                  _scrollCtrl.position.maxScrollExtent,
+                  duration: const Duration(milliseconds: 240),
+                  curve: AziSprings.smoothOut,
+                );
+              }
+            });
+          }
 
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: avatarBytes != null && avatarBytes.isNotEmpty
-                      ? Image.memory(
-                          avatarBytes,
-                          fit: BoxFit.cover,
-                          gaplessPlayback: true,
-                        )
-                      : Center(
-                          child: Text(
-                            widget.peerDisplayName.isNotEmpty
-                                ? widget.peerDisplayName[0].toUpperCase()
-                                : 'U',
-                            style: textTheme.titleSmall,
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
+          return ColoredBox(
+            color: colors.background,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                SafeArea(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              widget.peerDisplayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleMedium,
-                            ),
-                          ),
-                          AziProfileInlineIcons(
-                            verified: widget.peerVerified,
-                            isAdmin: widget.peerIsAdmin,
-                            iconSize: 16,
-                          ),
-                        ],
-                      ),
-                      if (widget.peerNickname != null)
-                        Text(
-                          '@${widget.peerNickname}',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.primary,
+                    children: <Widget>[
+                      // Top Studio Bar
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
+                        decoration: BoxDecoration(
+                          color: colors.glassTop,
+                          border: Border(
+                            bottom: BorderSide(color: colors.hairline, width: 1),
                           ),
                         ),
+                        child: Row(
+                          children: <Widget>[
+                            AziIconButton(
+                              icon: AziIconKind.chevronLeft,
+                              semanticsLabel: 'Назад',
+                              onPressed: () => Navigator.of(context).maybePop(),
+                            ),
+                            AziAvatar(
+                              name: widget.peerDisplayName,
+                              bytes: widget.peerAvatarBytes,
+                              size: 38,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      Flexible(
+                                        child: Text(
+                                          widget.peerDisplayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type.titleSm,
+                                        ),
+                                      ),
+                                      AziProfileInlineIcons(
+                                        verified: widget.peerVerified,
+                                        isAdmin: widget.peerIsAdmin,
+                                        iconSize: 15,
+                                      ),
+                                    ],
+                                  ),
+                                  if (widget.peerNickname != null)
+                                    Text(
+                                      '@${widget.peerNickname}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.caption.copyWith(
+                                        color: colors.accent,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            AziIconButton(
+                              icon: AziIconKind.phone,
+                              semanticsLabel: 'Позвонить другу (E2EE)',
+                              onPressed: _startVoiceCall,
+                            ),
+                            Semantics(
+                              button: true,
+                              label: 'Проверка сквозного шифрования',
+                              child: AziSpringPress(
+                                scaleDown: 0.9,
+                                onTap: () => setState(() {
+                                  _safetyFingerprint =
+                                      state.activeChatFingerprint;
+                                  _copiedFingerprint = false;
+                                }),
+                                child: const SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: Center(
+                                    child: AziE2eeLockIcon(size: 21),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      if (_errorText != null)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                          padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+                          decoration: BoxDecoration(
+                            color: colors.panelElevated,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: colors.hairlineStrong),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  _errorText!,
+                                  style: type.caption.copyWith(
+                                    color: colors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              AziIconButton(
+                                icon: AziIconKind.close,
+                                iconSize: 17,
+                                semanticsLabel: 'Скрыть',
+                                onPressed: () =>
+                                    setState(() => _errorText = null),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                      // Decrypted E2EE Messages
+                      Expanded(
+                        child: messages.isEmpty
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      const AziE2eeLockIcon(size: 40),
+                                      const SizedBox(height: 14),
+                                      Text(
+                                        'Защищённый чат готов',
+                                        style: type.titleMd,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Отправляйте текст, голосовые или короткие видео. Зажмите сообщение для реакции или жалобы.',
+                                        textAlign: TextAlign.center,
+                                        style: type.body.copyWith(
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                controller: _scrollCtrl,
+                                physics: const BouncingScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                                itemCount: messages.length,
+                                itemBuilder: (context, idx) {
+                                  final msg = messages[idx];
+                                  final isMine =
+                                      msg.senderUid == state.currentUid;
+                                  return RepaintBoundary(
+                                    key: ValueKey<String>(msg.messageId),
+                                    child: _EncryptedMessageBubble(
+                                      bridge: widget.bridge,
+                                      state: state,
+                                      message: msg,
+                                      isMine: isMine,
+                                      onLongPress: () => setState(
+                                        () => _reactionTarget = msg,
+                                      ),
+                                      onOpenVideo: () {
+                                        if (msg.mediaB64.isNotEmpty) {
+                                          setState(() => _videoMessage = msg);
+                                        }
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+
+                      // Voice Recording Bar / Composer
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+                        decoration: BoxDecoration(
+                          color: colors.glassTop,
+                          border: Border(
+                            top: BorderSide(color: colors.hairline, width: 1),
+                          ),
+                        ),
+                        child: state.isRecordingVoice
+                            ? Row(
+                                children: <Widget>[
+                                  AziIconButton(
+                                    icon: AziIconKind.trash,
+                                    color: colors.danger,
+                                    semanticsLabel: 'Отменить запись',
+                                    onPressed:
+                                        widget.bridge.cancelVoiceRecording,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  AziEqualizerWave(
+                                    isPlaying: true,
+                                    color: colors.accent,
+                                    height: 18,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Запись ${formatDurationMs(state.recordingElapsedMs)}',
+                                      style: type.titleSm,
+                                    ),
+                                  ),
+                                  AziButton(
+                                    label: 'Отправить',
+                                    icon: AziIconKind.send,
+                                    compact: true,
+                                    onPressed: _toggleVoiceRecord,
+                                  ),
+                                ],
+                              )
+                            : Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: <Widget>[
+                                  state.isProcessingMedia
+                                      ? const SizedBox(
+                                          width: 48,
+                                          height: 48,
+                                          child: Center(
+                                            child: AziSpinner(size: 20),
+                                          ),
+                                        )
+                                      : AziIconButton(
+                                          icon: AziIconKind.videocam,
+                                          semanticsLabel:
+                                              'Отправить короткое видео (до 14 с)',
+                                          onPressed: _pickAndSendVideo,
+                                        ),
+                                  Expanded(
+                                    child: AziTextField(
+                                      controller: _msgCtrl,
+                                      placeholder: 'Зашифрованное сообщение...',
+                                      minLines: 1,
+                                      maxLines: 4,
+                                      onSubmitted: (_) => _sendText(),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  AziIconButton(
+                                    icon: AziIconKind.mic,
+                                    semanticsLabel: 'Голосовое сообщение',
+                                    onPressed: _toggleVoiceRecord,
+                                  ),
+                                  AziIconButton(
+                                    icon: AziIconKind.arrowUp,
+                                    semanticsLabel: 'Отправить',
+                                    backgroundColor: _sending
+                                        ? colors.panelElevated
+                                        : colors.accent,
+                                    color: _sending
+                                        ? colors.textMuted
+                                        : colors.onAccent,
+                                    visualSize: 40,
+                                    borderRadius: 20,
+                                    onPressed: _sending ? null : _sendText,
+                                  ),
+                                ],
+                              ),
+                      ),
                     ],
                   ),
                 ),
+
+                // Overlay: Safety Number Fingerprint
+                if (_safetyFingerprint != null)
+                  Positioned.fill(
+                    child: AziModalFrame(
+                      title: 'Сквозное шифрование (Rust)',
+                      subtitle: 'X25519 + HKDF-SHA256 + AES-256-GCM',
+                      onClose: () => setState(() => _safetyFingerprint = null),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Сообщения, голосовые и видео шифруются на устройстве через ядро Rust. Сервер и администратор не имеют доступа к переписке.',
+                            style: type.body.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Код безопасности беседы:',
+                            style: type.caption,
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: colors.panelElevated,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: colors.hairlineStrong),
+                            ),
+                            child: Text(
+                              _safetyFingerprint!.isNotEmpty
+                                  ? _safetyFingerprint!
+                                  : 'Вычисляется...',
+                              style: type.titleSm.copyWith(
+                                letterSpacing: 1.4,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: <Widget>[
+                              if (_safetyFingerprint!.isNotEmpty) ...<Widget>[
+                                Expanded(
+                                  child: AziButton(
+                                    label: _copiedFingerprint
+                                        ? 'Скопировано'
+                                        : 'Копировать',
+                                    icon: _copiedFingerprint
+                                        ? AziIconKind.check
+                                        : AziIconKind.copy,
+                                    variant: AziButtonVariant.secondary,
+                                    onPressed: () => _copySafetyFingerprint(
+                                      _safetyFingerprint!,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: AziButton(
+                                  label: 'Понятно',
+                                  onPressed: () => setState(
+                                    () => _safetyFingerprint = null,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Overlay: Video Player
+                if (_videoMessage != null)
+                  Positioned.fill(
+                    child: _ChatVideoPlayerOverlay(
+                      bridge: widget.bridge,
+                      message: _videoMessage!,
+                      onClose: () => setState(() => _videoMessage = null),
+                    ),
+                  ),
+
+                // Overlay: Long-press Reactions & Report Sheet
+                if (_reactionTarget != null)
+                  Positioned.fill(
+                    child: _ReactionSheetOverlay(
+                      message: _reactionTarget!,
+                      state: state,
+                      onClose: () => setState(() => _reactionTarget = null),
+                      onPickReaction: (token) {
+                        final target = _reactionTarget!;
+                        setState(() => _reactionTarget = null);
+                        widget.bridge.toggleChatReaction(
+                          chatId: widget.chatId,
+                          messageId: target.messageId,
+                          reactionValue: token,
+                        );
+                      },
+                      onReport: () {
+                        final target = _reactionTarget!;
+                        _reportReasonCtrl.clear();
+                        setState(() {
+                          _reactionTarget = null;
+                          _reportTarget = target;
+                        });
+                      },
+                    ),
+                  ),
+
+                // Overlay: Report Message Dialog
+                if (_reportTarget != null)
+                  Positioned.fill(
+                    child: AziModalFrame(
+                      title: 'Пожаловаться администратору',
+                      onClose: () => setState(() => _reportTarget = null),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Чат защищён сквозным шифрованием. При отправке жалобы расшифрованный фрагмент этого сообщения и ваша причина будут отправлены главному администратору.',
+                            style: type.body.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text('Причина жалобы', style: type.caption),
+                          const SizedBox(height: 6),
+                          AziTextField(
+                            controller: _reportReasonCtrl,
+                            placeholder: 'Опишите причину (до 300 символов)',
+                            minLines: 2,
+                            maxLines: 4,
+                            autofocus: true,
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: AziButton(
+                                  label: 'Отмена',
+                                  variant: AziButtonVariant.ghost,
+                                  onPressed: () =>
+                                      setState(() => _reportTarget = null),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: AziButton(
+                                  label: 'Отправить жалобу',
+                                  variant: AziButtonVariant.danger,
+                                  onPressed: () =>
+                                      _submitReport(_reportTarget!),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
-            actions: [
-              IconButton(
-                onPressed: _startVoiceCall,
-                tooltip: 'Позвонить другу (E2EE)',
-                icon: const Icon(Icons.call_rounded),
-              ),
-              IconButton(
-                onPressed: () =>
-                    _showSafetyNumberDialog(state.activeChatFingerprint),
-                tooltip: 'Проверка сквозного шифрования',
-                icon: const AziE2eeLockIcon(size: 22),
-              ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ReactionSheetOverlay extends StatelessWidget {
+  const _ReactionSheetOverlay({
+    required this.message,
+    required this.state,
+    required this.onClose,
+    required this.onPickReaction,
+    required this.onReport,
+  });
+
+  final ChatMessageItem message;
+  final AziPlayerState state;
+  final VoidCallback onClose;
+  final ValueChanged<String?> onPickReaction;
+  final VoidCallback onReport;
+
+  @override
+  Widget build(BuildContext context) {
+    const standardEmojis = <String>['❤️', '🔥', '👍', '😂', '🎵', '😭'];
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
+    final myUid = state.currentUid;
+    final currentMyReaction = myUid != null ? message.reactions[myUid] : null;
+    final customEmojis = state.approvedCustomEmojis;
+
+    return AziSheetFrame(
+      title: 'Реакция на сообщение',
+      onClose: onClose,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final emoji in standardEmojis)
+                _ReactionChoiceChip(
+                  selected: currentMyReaction == emoji,
+                  onTap: () => onPickReaction(
+                    currentMyReaction == emoji ? null : emoji,
+                  ),
+                  child: Text(emoji, style: const TextStyle(fontSize: 22)),
+                ),
+              for (final custom in customEmojis)
+                _ReactionChoiceChip(
+                  selected: currentMyReaction == custom.reactionToken,
+                  onTap: () {
+                    final tok = custom.reactionToken;
+                    onPickReaction(currentMyReaction == tok ? null : tok);
+                  },
+                  child: AziReactionGlyph(
+                    value: custom.reactionToken,
+                    customEmojis: customEmojis,
+                    size: 24,
+                  ),
+                ),
             ],
           ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                if (_errorText != null)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(_errorText!, style: textTheme.bodySmall),
+          const SizedBox(height: 16),
+          Container(height: 1, color: colors.hairline),
+          const SizedBox(height: 12),
+          AziSpringPress(
+            onTap: onReport,
+            child: Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(minHeight: 56),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: colors.dangerSurface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: colors.danger.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  AziIcon(AziIconKind.flag, size: 20, color: colors.danger),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Пожаловаться на сообщение',
+                          style: type.titleSm.copyWith(color: colors.danger),
                         ),
-                        IconButton(
-                          onPressed: () => setState(() => _errorText = null),
-                          tooltip: 'Скрыть',
-                          icon: const Icon(Icons.close_rounded, size: 18),
+                        const SizedBox(height: 2),
+                        Text(
+                          'В целях модерации приложенный фрагмент и причина будут переданы главному администратору.',
+                          style: type.caption.copyWith(
+                            color: colors.textSecondary,
+                          ),
                         ),
                       ],
                     ),
                   ),
-
-                // Decrypted E2EE Messages
-                Expanded(
-                  child: messages.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(28),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const AziE2eeLockIcon(size: 40),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'Защищённый чат готов',
-                                  style: textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Отправляйте текст, голосовые или короткие видео. Зажмите сообщение для реакции или жалобы.',
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          controller: _scrollCtrl,
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-                          itemCount: messages.length,
-                          itemBuilder: (context, idx) {
-                            final msg = messages[idx];
-                            final isMine = msg.senderUid == state.currentUid;
-                            return _EncryptedMessageBubble(
-                              key: ValueKey<String>(msg.messageId),
-                              bridge: widget.bridge,
-                              state: state,
-                              message: msg,
-                              isMine: isMine,
-                              onLongPress: () =>
-                                  _showMessageLongPressMenu(msg, state),
-                              onOpenVideo: () => _openVideoMessageDialog(msg),
-                            );
-                          },
-                        ),
-                ),
-
-                // Voice Recording Bar / Composer
-                Container(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainer,
-                    border: Border(
-                      top: BorderSide(color: scheme.outlineVariant, width: 0.7),
-                    ),
-                  ),
-                  child: state.isRecordingVoice
-                      ? Row(
-                          children: [
-                            IconButton(
-                              onPressed: widget.bridge.cancelVoiceRecording,
-                              tooltip: 'Отменить запись',
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                color: scheme.error,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            AziEqualizerWave(
-                              isPlaying: true,
-                              color: scheme.primary,
-                              height: 18,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Запись ${formatDurationMs(state.recordingElapsedMs)}',
-                                style: textTheme.titleSmall,
-                              ),
-                            ),
-                            FilledButton.icon(
-                              onPressed: _toggleVoiceRecord,
-                              icon: const Icon(Icons.send_rounded, size: 18),
-                              label: const Text('Отправить'),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            IconButton(
-                              onPressed: state.isProcessingMedia
-                                  ? null
-                                  : _pickAndSendVideo,
-                              tooltip: 'Отправить короткое видео (до 14 с)',
-                              icon: state.isProcessingMedia
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.videocam_outlined),
-                            ),
-                            Expanded(
-                              child: TextField(
-                                controller: _msgCtrl,
-                                minLines: 1,
-                                maxLines: 4,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _sendText(),
-                                decoration: InputDecoration(
-                                  hintText: 'Зашифрованное сообщение...',
-                                  filled: true,
-                                  fillColor: scheme.surfaceContainerHigh,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                    borderSide: BorderSide.none,
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            IconButton(
-                              onPressed: _toggleVoiceRecord,
-                              tooltip: 'Голосовое сообщение',
-                              icon: const Icon(Icons.mic_none_rounded),
-                            ),
-                            IconButton.filled(
-                              onPressed: _sending ? null : _sendText,
-                              tooltip: 'Отправить',
-                              icon: const Icon(Icons.arrow_upward_rounded),
-                            ),
-                          ],
-                        ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 }
 
 class _EncryptedMessageBubble extends StatelessWidget {
   const _EncryptedMessageBubble({
-    super.key,
     required this.bridge,
     required this.state,
     required this.message,
@@ -622,8 +792,9 @@ class _EncryptedMessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
+
     final isPlayingThisVoice =
         state.playingVoiceMessageId == message.messageId && state.isVoicePlaying;
     final isLoadedVoice = state.playingVoiceMessageId == message.messageId;
@@ -632,16 +803,23 @@ class _EncryptedMessageBubble extends StatelessWidget {
         : (message.mediaDurationMs > 0 ? message.mediaDurationMs : 1);
     final voicePos = isLoadedVoice ? state.voicePlaybackPosMs : 0;
 
+    final bubbleBg = isMine
+        ? colors.accent.withValues(alpha: colors.isDark ? 0.19 : 0.14)
+        : colors.panelElevated;
+    final bubbleBorder = isMine
+        ? colors.accent.withValues(alpha: colors.isDark ? 0.34 : 0.25)
+        : colors.hairline;
+
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: const BoxConstraints(maxWidth: 304),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
             crossAxisAlignment:
                 isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            children: [
+            children: <Widget>[
               GestureDetector(
                 onLongPress: onLongPress,
                 child: Container(
@@ -650,9 +828,8 @@ class _EncryptedMessageBubble extends StatelessWidget {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: isMine
-                        ? scheme.primaryContainer
-                        : scheme.surfaceContainerHigh,
+                    color: bubbleBg,
+                    border: Border.all(color: bubbleBorder, width: 1),
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(18),
                       topRight: const Radius.circular(18),
@@ -663,17 +840,17 @@ class _EncryptedMessageBubble extends StatelessWidget {
                   child: !message.decrypted
                       ? Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.lock_clock_outlined,
+                          children: <Widget>[
+                            AziIcon(
+                              AziIconKind.lockClock,
                               size: 16,
-                              color: scheme.onSurfaceVariant,
+                              color: colors.textMuted,
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 8),
                             Flexible(
                               child: Text(
                                 'Не удалось расшифровать сообщение на этом устройстве',
-                                style: textTheme.bodySmall,
+                                style: type.caption,
                               ),
                             ),
                           ],
@@ -681,8 +858,16 @@ class _EncryptedMessageBubble extends StatelessWidget {
                       : switch (message.kind) {
                           'voice' => Row(
                               mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
+                              children: <Widget>[
+                                AziIconButton(
+                                  icon: isPlayingThisVoice
+                                      ? AziIconKind.pauseCircle
+                                      : AziIconKind.playCircle,
+                                  iconSize: 30,
+                                  color: colors.accent,
+                                  semanticsLabel: isPlayingThisVoice
+                                      ? 'Остановить голосовое'
+                                      : 'Воспроизвести голосовое',
                                   onPressed: () {
                                     if (isPlayingThisVoice) {
                                       bridge.stopChatVoiceMessage();
@@ -693,80 +878,76 @@ class _EncryptedMessageBubble extends StatelessWidget {
                                       );
                                     }
                                   },
-                                  tooltip: isPlayingThisVoice
-                                      ? 'Остановить голосовое'
-                                      : 'Воспроизвести голосовое',
-                                  icon: Icon(
-                                    isPlayingThisVoice
-                                        ? Icons.pause_circle_filled_rounded
-                                        : Icons.play_circle_filled_rounded,
-                                    size: 30,
-                                    color: scheme.primary,
-                                  ),
                                 ),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
-                                    children: [
-                                      LinearProgressIndicator(
-                                        value: (voicePos / voiceDur)
-                                            .clamp(0.0, 1.0),
-                                        minHeight: 4,
-                                        borderRadius: BorderRadius.circular(2),
+                                    children: <Widget>[
+                                      AziProgressBar(
+                                        value: voicePos / voiceDur,
+                                        height: 4,
+                                        color: colors.accent,
                                       ),
-                                      const SizedBox(height: 4),
+                                      const SizedBox(height: 5),
                                       Text(
                                         isPlayingThisVoice
                                             ? '${formatDurationMs(voicePos)} / ${formatDurationMs(voiceDur)}'
                                             : formatDurationMs(
                                                 message.mediaDurationMs,
                                               ),
-                                        style: textTheme.labelSmall,
+                                        style: type.monoTimer.copyWith(
+                                          fontSize: 11,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
                               ],
                             ),
-                          'video' => InkWell(
+                          'video' => AziSpringPress(
+                              scaleDown: 0.96,
                               onTap: onOpenVideo,
-                              borderRadius: BorderRadius.circular(12),
                               child: Padding(
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 4),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
-                                  children: [
+                                  children: <Widget>[
                                     Container(
                                       width: 44,
                                       height: 44,
                                       decoration: BoxDecoration(
-                                        color: scheme.surface,
+                                        color: colors.panel,
                                         borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: colors.hairlineStrong,
+                                        ),
                                       ),
                                       alignment: Alignment.center,
-                                      child: Icon(
-                                        Icons.play_arrow_rounded,
-                                        color: scheme.primary,
-                                        size: 28,
+                                      child: AziIcon(
+                                        AziIconKind.play,
+                                        size: 22,
+                                        color: colors.accent,
                                       ),
                                     ),
                                     const SizedBox(width: 10),
                                     Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
-                                      children: [
+                                      children: <Widget>[
                                         Text(
                                           'Видеосообщение (E2EE)',
-                                          style: textTheme.labelLarge,
+                                          style: type.bodyMedium,
                                         ),
                                         Text(
                                           formatDurationMs(
                                             message.mediaDurationMs,
                                           ),
-                                          style: textTheme.labelSmall,
+                                          style: type.monoTimer.copyWith(
+                                            fontSize: 11,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -776,10 +957,8 @@ class _EncryptedMessageBubble extends StatelessWidget {
                             ),
                           _ => Text(
                               message.text,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: isMine
-                                    ? scheme.onPrimaryContainer
-                                    : scheme.onSurface,
+                              style: type.body.copyWith(
+                                color: colors.textPrimary,
                               ),
                             ),
                         },
@@ -800,26 +979,29 @@ class _EncryptedMessageBubble extends StatelessWidget {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainer,
+                              color: colors.panel,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: scheme.outlineVariant,
-                                width: 0.7,
+                                color: colors.hairlineStrong,
+                                width: 0.8,
                               ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
-                              children: [
+                              children: <Widget>[
                                 AziReactionGlyph(
                                   value: entry.key,
                                   customEmojis: state.approvedCustomEmojis,
                                   size: 16,
                                 ),
-                                if (entry.value > 1) ...[
+                                if (entry.value > 1) ...<Widget>[
                                   const SizedBox(width: 4),
                                   Text(
                                     '${entry.value}',
-                                    style: textTheme.labelSmall,
+                                    style: type.caption.copyWith(
+                                      fontSize: 11,
+                                      color: colors.textPrimary,
+                                    ),
                                   ),
                                 ],
                               ],
@@ -858,38 +1040,47 @@ class _ReactionChoiceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          alignment: Alignment.center,
-          child: child,
+    final colors = AziStudioTheme.colorsOf(context);
+    return AziSpringPress(
+      scaleDown: 0.90,
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? colors.accent.withValues(alpha: colors.isDark ? 0.22 : 0.14)
+              : colors.panelElevated,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? colors.accent : colors.hairline,
+            width: 1,
+          ),
         ),
+        alignment: Alignment.center,
+        child: child,
       ),
     );
   }
 }
 
-class _ChatVideoPlayerDialog extends StatefulWidget {
-  const _ChatVideoPlayerDialog({
+class _ChatVideoPlayerOverlay extends StatefulWidget {
+  const _ChatVideoPlayerOverlay({
     required this.bridge,
     required this.message,
+    required this.onClose,
   });
 
   final AziBridgeController bridge;
   final ChatMessageItem message;
+  final VoidCallback onClose;
 
   @override
-  State<_ChatVideoPlayerDialog> createState() => _ChatVideoPlayerDialogState();
+  State<_ChatVideoPlayerOverlay> createState() =>
+      _ChatVideoPlayerOverlayState();
 }
 
-class _ChatVideoPlayerDialogState extends State<_ChatVideoPlayerDialog> {
+class _ChatVideoPlayerOverlayState extends State<_ChatVideoPlayerOverlay> {
   int _textureId = -1;
 
   @override
@@ -922,37 +1113,43 @@ class _ChatVideoPlayerDialogState extends State<_ChatVideoPlayerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: const Color(0xFF101218),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      clipBehavior: Clip.antiAlias,
+    final colors = AziStudioTheme.colorsOf(context);
+    return AziModalFrame(
+      title: 'Видеосообщение (E2EE)',
+      onClose: widget.onClose,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: _textureId >= 0
-                ? Texture(textureId: _textureId)
-                : const Center(child: CircularProgressIndicator()),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(10),
-            child: Row(
-              children: [
-                const AziE2eeLockIcon(size: 16),
-                const SizedBox(width: 6),
-                const Expanded(
-                  child: Text(
-                    'Видеосообщение (E2EE)',
-                    style: TextStyle(color: Colors.white70, fontSize: 13),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Закрыть'),
-                ),
-              ],
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              color: const Color(0xFF0A0B0F),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: _textureId >= 0
+                    ? Texture(textureId: _textureId)
+                    : Center(child: AziSpinner(color: colors.accent)),
+              ),
             ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              const AziE2eeLockIcon(size: 16),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Расшифровано локально через Rust',
+                  style: AziStudioTheme.typeOf(context).caption,
+                ),
+              ),
+              AziButton(
+                label: 'Закрыть',
+                variant: AziButtonVariant.secondary,
+                compact: true,
+                onPressed: widget.onClose,
+              ),
+            ],
           ),
         ],
       ),

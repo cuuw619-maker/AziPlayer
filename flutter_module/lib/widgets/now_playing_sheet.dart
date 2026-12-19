@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
@@ -10,23 +9,30 @@ import '../bridge/azi_bridge.dart';
 import '../theme/azi_studio_theme.dart';
 import 'azi_studio_icons.dart';
 import 'azi_studio_ui.dart';
+import 'azi_svg_icons.dart';
 
-/// Fullscreen Dark Studio Now Playing screen with:
-/// - Spring-physics expansion from mini-player bounds (explicit collapse only)
-/// - Live GLSL fragment shader backdrop driven by cover art palette & plugins
-/// - 60/120fps position interpolation Ticker
-/// - Redesigned fullscreen SyncLRC karaoke with fixed word geometry (zero jitter)
+double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+/// Apple-Music-inspired fullscreen Now Playing sheet with:
+/// - True shared-element cover flight from mini-player [sourceArtRect]
+/// - Spring pause/play cover scale bounce (0.88 <-> 1.0) & horizontal swipe skip with tilt
+/// - Safe pull-down dismiss from the top drag handle (never interferes with lyrics scroll)
+/// - Zero-idle-cost cover-derived [AziAmbientBackdrop] (crossfade on track change only)
+/// - Isolated [ValueNotifier] playback bus so ticks ONLY rebuild scrubber, timers & active lyric line
+/// - SyncLRC word-by-word karaoke with fixed word geometry and LinearGradient edge fade
 class NowPlayingSheet extends StatefulWidget {
   const NowPlayingSheet({
     super.key,
     required this.bridge,
     required this.onClose,
     this.initialLyricsMode = false,
+    this.sourceArtRect,
   });
 
   final AziBridgeController bridge;
   final VoidCallback onClose;
   final bool initialLyricsMode;
+  final Rect? sourceArtRect;
 
   @override
   State<NowPlayingSheet> createState() => _NowPlayingSheetState();
@@ -36,16 +42,21 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     with TickerProviderStateMixin {
   late final AnimationController _enterCtrl;
   late final AnimationController _lyricsCtrl;
+  late final AnimationController _coverBounceCtrl;
+  late final AnimationController _swipeCtrl;
   late final Ticker _clockTicker;
 
   bool _showLyrics = false;
   bool _isDraggingSeek = false;
   double _dragSeekFraction = 0.0;
+  double _sheetDragDy = 0.0;
 
-  // 60/120fps interpolated position
+  // High-frequency isolated playback bus (zero full-sheet setState per frame!)
+  final ValueNotifier<double> _posMsNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> _activeLineNotifier = ValueNotifier<int>(-1);
+
   int _lastBridgePosMs = 0;
   DateTime _lastPosTimestamp = DateTime.now();
-  double _displayPosMs = 0.0;
 
   // Track artwork & palette
   String? _loadedTrackKey;
@@ -55,68 +66,114 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   // Lyrics state
   SyncLrcLyrics? _lyrics;
   bool _loadingLyrics = false;
-  int _activeLineIndex = -1;
   final ScrollController _lyricsScrollCtrl = ScrollController();
   final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
 
-  // Horizontal swipe track skip
-  double _artDragDx = 0.0;
-
-  // Karaoke edge fade GLSL shader
-  static ui.FragmentProgram? _fadeProgram;
-  static bool _fadeAttempted = false;
-  ui.FragmentShader? _fadeShader;
+  // Used to detect play/pause changes and structural updates only
+  bool _lastIsPlaying = false;
+  bool _lastShuffle = false;
+  int _lastRepeatMode = 0;
+  bool _lastFav = false;
+  String? _lastQuality;
 
   @override
   void initState() {
     super.initState();
     _showLyrics = widget.initialLyricsMode;
+    final pb = widget.bridge.state.playback;
+    _lastIsPlaying = pb.isPlaying;
+    _lastShuffle = pb.shuffleEnabled;
+    _lastRepeatMode = pb.repeatMode;
+
     _enterCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
     _lyricsCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 320),
       value: _showLyrics ? 1.0 : 0.0,
     );
-    _enterCtrl.animateWith(
-      SpringSimulation(AziSprings.sheetExpand, 0.0, 1.0, 0.2),
+    _coverBounceCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: pb.isPlaying ? 1.0 : 0.88,
     );
-    _initFadeShader();
+    _swipeCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
+
+    _enterCtrl.animateWith(
+      SpringSimulation(AziSprings.sheetExpand, 0.0, 1.0, 0.25),
+    );
+
     _syncFromBridge(initial: true);
     widget.bridge.addListener(_onBridgeUpdate);
-    _clockTicker = createTicker(_onFrame)..start();
-  }
-
-  Future<void> _initFadeShader() async {
-    try {
-      if (!_fadeAttempted) {
-        _fadeAttempted = true;
-        _fadeProgram =
-            await ui.FragmentProgram.fromAsset('shaders/karaoke_fade.frag');
-      }
-      if (_fadeProgram != null && mounted) {
-        setState(() {
-          _fadeShader = _fadeProgram!.fragmentShader();
-        });
-      }
-    } catch (_) {
-      // Fallback LinearGradient ShaderMask handles host VM tests cleanly.
+    widget.bridge.playbackNotifier.addListener(_onPlaybackNotifier);
+    _clockTicker = createTicker(_onFrame);
+    if (pb.isPlaying) {
+      _clockTicker.start();
     }
   }
 
   @override
   void dispose() {
     widget.bridge.removeListener(_onBridgeUpdate);
+    widget.bridge.playbackNotifier.removeListener(_onPlaybackNotifier);
     _clockTicker.dispose();
     _enterCtrl.dispose();
     _lyricsCtrl.dispose();
+    _coverBounceCtrl.dispose();
+    _swipeCtrl.dispose();
     _lyricsScrollCtrl.dispose();
-    _fadeShader?.dispose();
+    _posMsNotifier.dispose();
+    _activeLineNotifier.dispose();
     super.dispose();
   }
 
+  void _onPlaybackNotifier() {
+    final pb = widget.bridge.playbackNotifier.value;
+    final track = widget.bridge.state.currentTrack;
+    if (pb.positionMs != _lastBridgePosMs ||
+        track?.trackKey != _loadedTrackKey) {
+      _lastBridgePosMs = pb.positionMs;
+      _lastPosTimestamp = DateTime.now();
+      if (!_isDraggingSeek) {
+        _posMsNotifier.value = pb.positionMs.toDouble();
+        _updateActiveLyricLine(pb.positionMs);
+      }
+    }
+    if (pb.isPlaying != _lastIsPlaying) {
+      _lastIsPlaying = pb.isPlaying;
+      _coverBounceCtrl.animateWith(
+        SpringSimulation(
+          AziSprings.coverBounce,
+          _coverBounceCtrl.value,
+          pb.isPlaying ? 1.0 : 0.88,
+          0.0,
+        ),
+      );
+      if (pb.isPlaying) {
+        if (!_clockTicker.isActive) _clockTicker.start();
+      } else {
+        if (_clockTicker.isActive) _clockTicker.stop();
+      }
+      if (mounted) setState(() {});
+    }
+    if (pb.shuffleEnabled != _lastShuffle || pb.repeatMode != _lastRepeatMode) {
+      _lastShuffle = pb.shuffleEnabled;
+      _lastRepeatMode = pb.repeatMode;
+      if (mounted) setState(() {});
+    }
+  }
+
   void _onBridgeUpdate() {
+    final st = widget.bridge.state;
+    final track = st.currentTrack;
+    final isFav = track != null && st.favoriteTrackKeys.contains(track.trackKey);
+    final trackChanged = track?.trackKey != _loadedTrackKey;
+    final metaChanged = isFav != _lastFav || track?.qualityLabel != _lastQuality;
+    _lastFav = isFav;
+    _lastQuality = track?.qualityLabel;
+
     _syncFromBridge(initial: false);
-    if (mounted) setState(() {});
+    if ((trackChanged || metaChanged) && mounted) {
+      setState(() {});
+    }
   }
 
   void _syncFromBridge({required bool initial}) {
@@ -124,23 +181,32 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final pb = state.playback;
     final track = state.currentTrack;
 
-    // Reset interpolator when native snapshot updates
     if (initial ||
         pb.positionMs != _lastBridgePosMs ||
         track?.trackKey != _loadedTrackKey) {
       _lastBridgePosMs = pb.positionMs;
-      _displayPosMs = pb.positionMs.toDouble();
       _lastPosTimestamp = DateTime.now();
+      _posMsNotifier.value = pb.positionMs.toDouble();
     }
 
     if (track != null && track.trackKey != _loadedTrackKey) {
       _loadedTrackKey = track.trackKey;
+      _lastFav = state.favoriteTrackKeys.contains(track.trackKey);
+      _lastQuality = track.qualityLabel;
+      _lyrics = null;
+      _activeLineNotifier.value = -1;
+      _lineKeys.clear();
       _loadTrackAssets(track);
     }
   }
 
   Future<void> _loadTrackAssets(AudioTrackItem track) async {
-    final art = await widget.bridge.loadAlbumArt(track.trackKey, track.albumArtUri);
+    final cached = widget.bridge.getCachedArt(track.trackKey, track.albumArtUri);
+    if (cached != null && mounted && _loadedTrackKey == track.trackKey) {
+      setState(() => _artBytes = cached);
+    }
+    final art =
+        await widget.bridge.loadAlbumArt(track.trackKey, track.albumArtUri);
     final pal = await widget.bridge.loadAlbumArtPalette(
       track.trackKey,
       track.albumArtUri,
@@ -160,7 +226,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     setState(() {
       _loadingLyrics = true;
       _lyrics = null;
-      _activeLineIndex = -1;
+      _activeLineNotifier.value = -1;
       _lineKeys.clear();
     });
     final loaded = await widget.bridge.fetchTrackLyrics(track);
@@ -169,25 +235,26 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
       _lyrics = loaded;
       _loadingLyrics = false;
     });
+    _updateActiveLyricLine(_posMsNotifier.value.round());
   }
 
   void _onFrame(Duration elapsed) {
     final state = widget.bridge.state;
     final pb = state.playback;
     final track = state.currentTrack;
-    if (track == null || !mounted) return;
+    if (track == null || !mounted || !pb.isPlaying || _isDraggingSeek) return;
 
     final int dur = math.max<int>(
       pb.durationMs > 0 ? pb.durationMs : track.durationMs,
       1,
     );
-    if (pb.isPlaying && !_isDraggingSeek) {
-      final deltaMs = DateTime.now().difference(_lastPosTimestamp).inMilliseconds;
-      final next = (_lastBridgePosMs + deltaMs).clamp(0, dur).toDouble();
-      if ((next - _displayPosMs).abs() >= 12.0) {
-        _displayPosMs = next;
+    final deltaMs = DateTime.now().difference(_lastPosTimestamp).inMilliseconds;
+    final double next = (_lastBridgePosMs + deltaMs).clamp(0, dur).toDouble();
+    final double minStep = _showLyrics ? 16.0 : 90.0;
+    if ((next - _posMsNotifier.value).abs() >= minStep) {
+      _posMsNotifier.value = next;
+      if (_showLyrics) {
         _updateActiveLyricLine(next.toInt());
-        setState(() {});
       }
     }
   }
@@ -204,8 +271,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         break;
       }
     }
-    if (found != _activeLineIndex && found >= 0) {
-      _activeLineIndex = found;
+    if (found != _activeLineNotifier.value && found >= 0) {
+      _activeLineNotifier.value = found;
       _scrollToLine(found);
     }
   }
@@ -217,7 +284,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (ctx == null) return;
     Scrollable.ensureVisible(
       ctx,
-      alignment: 0.38,
+      alignment: 0.36,
       duration: const Duration(milliseconds: 420),
       curve: AziSprings.smoothOut,
     );
@@ -231,6 +298,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
       final track = widget.bridge.state.currentTrack;
       if (track != null && _lyrics == null && !_loadingLyrics) {
         _ensureLyricsLoaded(track);
+      } else {
+        _updateActiveLyricLine(_posMsNotifier.value.round());
       }
     } else {
       _lyricsCtrl.animateTo(0.0, curve: AziSprings.smoothOut);
@@ -241,19 +310,43 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     HapticFeedback.selectionClick();
     _enterCtrl
         .animateWith(
-          SpringSimulation(AziSprings.sheetExpand, _enterCtrl.value, 0.0, -1.2),
+          SpringSimulation(AziSprings.sheetExpand, _enterCtrl.value, 0.0, -1.6),
         )
         .whenComplete(widget.onClose);
   }
 
-  List<Color> _shaderColors(AziStudioColors colors) {
+  void _handleSwipeEnd(DragEndDetails details) {
+    final dx = _swipeCtrl.value;
+    final vx = details.velocity.pixelsPerSecond.dx;
+    if (dx < -62 || vx < -520) {
+      HapticFeedback.lightImpact();
+      widget.bridge.skipNext();
+      _swipeCtrl.value = 110;
+      _swipeCtrl.animateWith(
+        SpringSimulation(AziSprings.coverSwipe, 110, 0.0, -180),
+      );
+    } else if (dx > 62 || vx > 520) {
+      HapticFeedback.lightImpact();
+      widget.bridge.skipPrevious();
+      _swipeCtrl.value = -110;
+      _swipeCtrl.animateWith(
+        SpringSimulation(AziSprings.coverSwipe, -110, 0.0, 180),
+      );
+    } else {
+      _swipeCtrl.animateWith(
+        SpringSimulation(AziSprings.coverSwipe, dx, 0.0, 0.0),
+      );
+    }
+  }
+
+  List<Color> _backdropColors(AziStudioColors colors) {
     final dom = Color(_palette.dominantArgb);
     final acc = Color(_palette.accentArgb);
     final deep = Color(_palette.deepBottomArgb);
     return <Color>[
-      Color.lerp(dom, colors.accentGlow, 0.25) ?? dom,
-      Color.lerp(acc, dom, 0.45) ?? acc,
-      Color.lerp(deep, colors.background, 0.35) ?? deep,
+      Color.lerp(dom, colors.accentGlow, 0.18) ?? dom,
+      Color.lerp(acc, dom, 0.42) ?? acc,
+      Color.lerp(deep, colors.background, 0.25) ?? deep,
     ];
   }
 
@@ -270,15 +363,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
       pb.durationMs > 0 ? pb.durationMs : track.durationMs,
       1,
     );
-    final posMs = _isDraggingSeek
-        ? (_dragSeekFraction * durMs).round()
-        : _displayPosMs.round().clamp(0, durMs);
-    final progress = (posMs / durMs).clamp(0.0, 1.0);
     final isFav = state.favoriteTrackKeys.contains(track.trackKey);
-    final shaderCfg = state.shaderOverrides;
-    final pseudoEnergy = pb.isPlaying
-        ? (0.34 + 0.22 * math.sin(posMs / 460.0).abs())
-        : 0.08;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final artCachePx = (360 * dpr).round().clamp(360, 1080);
 
     return PopScope(
       canPop: false,
@@ -291,328 +378,482 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
           }
         }
       },
-      child: AnimatedBuilder(
-        animation: _enterCtrl,
-        builder: (context, child) {
-          final t = _enterCtrl.value.clamp(0.0, 1.04);
-          final dy = (1.0 - t) * 140.0;
-          final scale = 0.94 + 0.06 * t.clamp(0.0, 1.0);
-          return Opacity(
-            opacity: t.clamp(0.0, 1.0),
-            child: Transform.translate(
-              offset: Offset(0, dy),
-              child: Transform.scale(
-                scale: scale,
-                alignment: Alignment.bottomCenter,
-                child: child,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final screenSize = Size(constraints.maxWidth, constraints.maxHeight);
+          final safePad = MediaQuery.paddingOf(context);
+          final maxArtSide = math.min(
+            screenSize.width - 56,
+            (screenSize.height - safePad.vertical - 310).clamp(180.0, 348.0),
+          );
+          final targetArtRect = Rect.fromCenter(
+            center: Offset(
+              screenSize.width * 0.5,
+              safePad.top + 84 + maxArtSide * 0.5,
+            ),
+            width: maxArtSide,
+            height: maxArtSide,
+          );
+          final sourceRect = widget.sourceArtRect;
+
+          return AnimatedBuilder(
+            animation: _enterCtrl,
+            builder: (context, content) {
+              final rawT = _enterCtrl.value;
+              final t = rawT.clamp(0.0, 1.0);
+              final dragFade = (1.0 - (_sheetDragDy / 360.0)).clamp(0.4, 1.0);
+              final bgOpacity = (t * dragFade).clamp(0.0, 1.0);
+              final showFlightArt = sourceRect != null && t < 0.99 && !_showLyrics;
+              final flightRect = sourceRect != null
+                  ? Rect.lerp(sourceRect, targetArtRect, rawT.clamp(0.0, 1.06))!
+                  : targetArtRect;
+              final flightRadius = _lerp(11.0, 26.0, t);
+
+              return Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  Opacity(
+                    opacity: bgOpacity,
+                    child: Transform.translate(
+                      offset: Offset(0, _sheetDragDy),
+                      child: AziAmbientBackdrop(
+                        colors: _backdropColors(colors),
+                        isDark: colors.isDark,
+                        glowIntensity: 0.92,
+                        child: Opacity(
+                          opacity: showFlightArt
+                              ? ((t - 0.18) / 0.82).clamp(0.0, 1.0)
+                              : 1.0,
+                          child: content,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (showFlightArt)
+                    Positioned(
+                      left: flightRect.left,
+                      top: flightRect.top + _sheetDragDy,
+                      width: flightRect.width,
+                      height: flightRect.height,
+                      child: IgnorePointer(
+                        child: _ArtworkFrame(
+                          bytes: _artBytes,
+                          cachePx: artCachePx,
+                          borderRadius: flightRadius,
+                          shadowColor: Color(_palette.dominantArgb),
+                          shadowStrength: 0.2 + 0.32 * t,
+                          colors: colors,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 6, 24, 14),
+                child: Column(
+                  children: <Widget>[
+                    // Top handle + explicit collapse bar (safe pull-down dismiss)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragUpdate: (d) {
+                        if (d.delta.dy > 0 || _sheetDragDy > 0) {
+                          setState(() {
+                            _sheetDragDy =
+                                (_sheetDragDy + d.delta.dy).clamp(0.0, 320.0);
+                          });
+                        }
+                      },
+                      onVerticalDragEnd: (d) {
+                        if (_sheetDragDy > 95 ||
+                            d.velocity.pixelsPerSecond.dy > 620) {
+                          _collapse();
+                        } else {
+                          setState(() => _sheetDragDy = 0.0);
+                        }
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 40,
+                            height: 4.5,
+                            margin: const EdgeInsets.only(bottom: 10, top: 4),
+                            decoration: BoxDecoration(
+                              color: colors.textPrimary.withValues(alpha: 0.26),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          Row(
+                            children: <Widget>[
+                              AziIconButton(
+                                icon: AziIconKind.chevronDown,
+                                semanticsLabel: 'Свернуть плеер',
+                                backgroundColor:
+                                    colors.panel.withValues(alpha: 0.38),
+                                borderColor: colors.hairline,
+                                onPressed: _collapse,
+                              ),
+                              Expanded(
+                                child: Column(
+                                  children: <Widget>[
+                                    Text(
+                                      _showLyrics
+                                          ? 'ТЕКСТ · SYNCLRC'
+                                          : 'СЕЙЧАС ИГРАЕТ',
+                                      style: type.caption.copyWith(
+                                        letterSpacing: 1.4,
+                                        fontSize: 10.5,
+                                        color: colors.textSecondary,
+                                      ),
+                                    ),
+                                    if (track.album.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        track.album,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type.caption.copyWith(
+                                          color: colors.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 48),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Center stage: Apple Music cover square <-> SyncLRC karaoke
+                    Expanded(
+                      child: AnimatedBuilder(
+                        animation: _lyricsCtrl,
+                        builder: (context, _) {
+                          final lp = _lyricsCtrl.value;
+                          if (lp < 0.02) {
+                            return _buildArtworkStage(
+                              colors: colors,
+                              cachePx: artCachePx,
+                            );
+                          }
+                          if (lp > 0.98) {
+                            return _buildKaraokeStage(
+                              track: track,
+                              colors: colors,
+                              type: type,
+                            );
+                          }
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              Opacity(
+                                opacity: (1.0 - lp).clamp(0.0, 1.0),
+                                child: Transform.scale(
+                                  scale: 1.0 - lp * 0.1,
+                                  child: _buildArtworkStage(
+                                    colors: colors,
+                                    cachePx: artCachePx,
+                                  ),
+                                ),
+                              ),
+                              Opacity(
+                                opacity: lp.clamp(0.0, 1.0),
+                                child: Transform.translate(
+                                  offset: Offset(0, (1.0 - lp) * 32.0),
+                                  child: _buildKaraokeStage(
+                                    track: track,
+                                    colors: colors,
+                                    type: type,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // Bottom Apple-Music-style player deck (RepaintBoundary isolated)
+                    RepaintBoundary(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (!_showLyrics) ...<Widget>[
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        track.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type.titleLg.copyWith(
+                                          fontSize: 23,
+                                          letterSpacing: -0.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        track.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type.bodyMedium.copyWith(
+                                          fontSize: 16,
+                                          color: colors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                AziPopHeartButton(
+                                  isFavorite: isFav,
+                                  size: 22,
+                                  activeColor: colors.accent,
+                                  inactiveColor: colors.textSecondary,
+                                  backgroundColor:
+                                      colors.panel.withValues(alpha: 0.44),
+                                  onPressed: () =>
+                                      widget.bridge.toggleFavorite(track.trackKey),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+
+                          // Isolated scrubber & tabular timers
+                          ValueListenableBuilder<double>(
+                            valueListenable: _posMsNotifier,
+                            builder: (context, posDouble, _) {
+                              final posMs = _isDraggingSeek
+                                  ? (_dragSeekFraction * durMs).round()
+                                  : posDouble.round().clamp(0, durMs);
+                              final progress = (posMs / durMs).clamp(0.0, 1.0);
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  AziScrubber(
+                                    value: progress,
+                                    activeColor: colors.textPrimary,
+                                    trackColor: colors.textPrimary
+                                        .withValues(alpha: 0.22),
+                                    onChanged: (v) {
+                                      setState(() {
+                                        _isDraggingSeek = true;
+                                        _dragSeekFraction = v;
+                                      });
+                                    },
+                                    onChangeEnd: (v) {
+                                      final targetMs = (v * durMs).round();
+                                      _lastBridgePosMs = targetMs;
+                                      _lastPosTimestamp = DateTime.now();
+                                      _posMsNotifier.value = targetMs.toDouble();
+                                      _updateActiveLyricLine(targetMs);
+                                      setState(() => _isDraggingSeek = false);
+                                      widget.bridge.seekTo(targetMs);
+                                    },
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: <Widget>[
+                                        Text(
+                                          formatDurationMs(posMs),
+                                          style: type.monoTimer,
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2.5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: colors.textPrimary
+                                                .withValues(alpha: 0.10),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: colors.hairline,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            track.qualityLabel,
+                                            style: type.caption.copyWith(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              letterSpacing: 0.4,
+                                              color: colors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          formatRemainingMs(posMs, durMs),
+                                          style: type.monoTimer,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          // Big Apple-Music transport row with morphing Play/Pause & spring skip kick
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: <Widget>[
+                              AziSkipTransportButton(
+                                isNext: false,
+                                size: 40,
+                                color: colors.textPrimary,
+                                tooltip: 'Предыдущий трек',
+                                onTap: widget.bridge.skipPrevious,
+                              ),
+                              AziSpringPress(
+                                scaleDown: 0.88,
+                                onTap: widget.bridge.togglePlayPause,
+                                child: SizedBox(
+                                  width: 78,
+                                  height: 78,
+                                  child: Center(
+                                    child: AziPlayPauseVectorIcon(
+                                      isPlaying: pb.isPlaying,
+                                      color: colors.textPrimary,
+                                      size: 56,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              AziSkipTransportButton(
+                                isNext: true,
+                                size: 40,
+                                color: colors.textPrimary,
+                                tooltip: 'Следующий трек',
+                                onTap: widget.bridge.skipNext,
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 10),
+
+                          // Bottom utility strip: Shuffle · SyncLRC Lyrics · Repeat
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: <Widget>[
+                              AziIconButton(
+                                icon: AziIconKind.shuffle,
+                                semanticsLabel: 'Перемешать',
+                                color: pb.shuffleEnabled
+                                    ? colors.accent
+                                    : colors.textSecondary,
+                                backgroundColor: pb.shuffleEnabled
+                                    ? colors.accent.withValues(alpha: 0.16)
+                                    : null,
+                                onPressed: widget.bridge.toggleShuffle,
+                              ),
+                              AziIconButton(
+                                icon: _showLyrics
+                                    ? AziIconKind.lyricsFilled
+                                    : AziIconKind.lyrics,
+                                semanticsLabel: _showLyrics
+                                    ? 'Скрыть текст'
+                                    : 'Текст песни',
+                                color: _showLyrics
+                                    ? colors.accent
+                                    : colors.textSecondary,
+                                backgroundColor: _showLyrics
+                                    ? colors.accent.withValues(alpha: 0.18)
+                                    : null,
+                                borderColor: _showLyrics
+                                    ? colors.accent.withValues(alpha: 0.4)
+                                    : null,
+                                onPressed: _toggleLyrics,
+                              ),
+                              AziIconButton(
+                                icon: pb.repeatMode == 1
+                                    ? AziIconKind.repeatOne
+                                    : AziIconKind.repeat,
+                                semanticsLabel: 'Повтор',
+                                color: pb.repeatMode > 0
+                                    ? colors.accent
+                                    : colors.textSecondary,
+                                backgroundColor: pb.repeatMode > 0
+                                    ? colors.accent.withValues(alpha: 0.16)
+                                    : null,
+                                onPressed: widget.bridge.cycleRepeatMode,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
         },
-        child: AziShaderBackdrop(
-          colors: _shaderColors(colors),
-          isPlaying: pb.isPlaying,
-          isDark: colors.isDark,
-          energy: pseudoEnergy,
-          glowIntensity: shaderCfg.glowIntensity,
-          speedMultiplier: shaderCfg.speedMultiplier,
-          vignetteStrength: shaderCfg.vignetteStrength,
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Column(
-                children: <Widget>[
-                  // Top studio bar: explicit collapse button (never swipe-dismiss)
-                  Row(
-                    children: <Widget>[
-                      AziIconButton(
-                        icon: AziIconKind.chevronDown,
-                        semanticsLabel: 'Свернуть плеер',
-                        backgroundColor: colors.panel.withValues(alpha: 0.45),
-                        borderColor: colors.hairline,
-                        onPressed: _collapse,
-                      ),
-                      Expanded(
-                        child: Column(
-                          children: <Widget>[
-                            Text(
-                              _showLyrics ? 'КАРАОКЕ · SYNCLRC' : 'СЕЙЧАС ИГРАЕТ',
-                              style: type.caption.copyWith(
-                                letterSpacing: 1.4,
-                                fontSize: 10.5,
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              track.album.isNotEmpty ? track.album : 'Azi Studio',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.caption.copyWith(color: colors.textPrimary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      AziIconButton(
-                        icon: AziIconKind.lyrics,
-                        semanticsLabel: _showLyrics ? 'Скрыть текст' : 'Текст песни',
-                        color: _showLyrics ? colors.accent : colors.textPrimary,
-                        backgroundColor: _showLyrics
-                            ? colors.accent.withValues(alpha: 0.16)
-                            : colors.panel.withValues(alpha: 0.45),
-                        borderColor: _showLyrics
-                            ? colors.accent.withValues(alpha: 0.4)
-                            : colors.hairline,
-                        onPressed: _toggleLyrics,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Center stage: seamless animated transition between artwork & fullscreen karaoke
-                  Expanded(
-                    child: AnimatedBuilder(
-                      animation: _lyricsCtrl,
-                      builder: (context, _) {
-                        final lp = _lyricsCtrl.value;
-                        if (lp < 0.02) {
-                          return _buildArtworkStage(track, colors, type);
-                        }
-                        if (lp > 0.98) {
-                          return _buildKaraokeStage(track, posMs, colors, type);
-                        }
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: <Widget>[
-                            Opacity(
-                              opacity: (1.0 - lp).clamp(0.0, 1.0),
-                              child: Transform.scale(
-                                scale: 1.0 - lp * 0.08,
-                                child: _buildArtworkStage(track, colors, type),
-                              ),
-                            ),
-                            Opacity(
-                              opacity: lp.clamp(0.0, 1.0),
-                              child: Transform.translate(
-                                offset: Offset(0, (1.0 - lp) * 28.0),
-                                child: _buildKaraokeStage(track, posMs, colors, type),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Bottom player deck (RepaintBoundary isolated)
-                  RepaintBoundary(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        if (!_showLyrics) ...<Widget>[
-                          Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type.titleLg,
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      track.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type.body.copyWith(
-                                        color: colors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              AziIconButton(
-                                icon: isFav
-                                    ? AziIconKind.heartFilled
-                                    : AziIconKind.heart,
-                                semanticsLabel: 'В избранное',
-                                color: isFav ? colors.accent : colors.textSecondary,
-                                onPressed: () =>
-                                    widget.bridge.toggleFavorite(track.trackKey),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        AziScrubber(
-                          value: progress,
-                          activeColor: colors.accent,
-                          trackColor: colors.hairlineStrong,
-                          onChanged: (v) {
-                            setState(() {
-                              _isDraggingSeek = true;
-                              _dragSeekFraction = v;
-                            });
-                          },
-                          onChangeEnd: (v) {
-                            final targetMs = (v * durMs).round();
-                            setState(() {
-                              _isDraggingSeek = false;
-                              _lastBridgePosMs = targetMs;
-                              _displayPosMs = targetMs.toDouble();
-                              _lastPosTimestamp = DateTime.now();
-                            });
-                            widget.bridge.seekTo(targetMs);
-                          },
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: <Widget>[
-                              Text(formatDurationMs(posMs), style: type.monoTimer),
-                              Text(track.qualityLabel, style: type.caption.copyWith(fontSize: 10.5)),
-                              Text(
-                                formatRemainingMs(posMs, durMs),
-                                style: type.monoTimer,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: <Widget>[
-                            AziIconButton(
-                              icon: AziIconKind.shuffle,
-                              semanticsLabel: 'Перемешать',
-                              color: pb.shuffleEnabled
-                                  ? colors.accent
-                                  : colors.textMuted,
-                              onPressed: () => widget.bridge.toggleShuffle(),
-                            ),
-                            AziIconButton(
-                              icon: AziIconKind.prev,
-                              iconSize: 24,
-                              semanticsLabel: 'Предыдущий трек',
-                              onPressed: () => widget.bridge.skipPrevious(),
-                            ),
-                            AziSpringPress(
-                              onTap: () => widget.bridge.togglePlayPause(),
-                              child: Container(
-                                width: 68,
-                                height: 68,
-                                decoration: BoxDecoration(
-                                  color: colors.accent,
-                                  borderRadius: BorderRadius.circular(22),
-                                  boxShadow: <BoxShadow>[
-                                    BoxShadow(
-                                      color: colors.accent.withValues(alpha: 0.32),
-                                      blurRadius: 24,
-                                      offset: const Offset(0, 6),
-                                    ),
-                                  ],
-                                ),
-                                alignment: Alignment.center,
-                                child: AziIcon(
-                                  pb.isPlaying
-                                      ? AziIconKind.pause
-                                      : AziIconKind.play,
-                                  size: 28,
-                                  color: colors.onAccent,
-                                ),
-                              ),
-                            ),
-                            AziIconButton(
-                              icon: AziIconKind.next,
-                              iconSize: 24,
-                              semanticsLabel: 'Следующий трек',
-                              onPressed: () => widget.bridge.skipNext(),
-                            ),
-                            AziIconButton(
-                              icon: pb.repeatMode == 1
-                                  ? AziIconKind.repeatOne
-                                  : AziIconKind.repeat,
-                              semanticsLabel: 'Повтор',
-                              color: pb.repeatMode > 0
-                                  ? colors.accent
-                                  : colors.textMuted,
-                              onPressed: () => widget.bridge.cycleRepeatMode(),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
 
-  Widget _buildArtworkStage(
-    AudioTrackItem track,
-    AziStudioColors colors,
-    AziStudioTypography type,
-  ) {
-    final isPlaying = widget.bridge.state.playback.isPlaying;
+  Widget _buildArtworkStage({
+    required AziStudioColors colors,
+    required int cachePx,
+  }) {
     return Center(
       child: GestureDetector(
         onHorizontalDragUpdate: (d) {
-          setState(() {
-            _artDragDx = (_artDragDx + d.delta.dx).clamp(-120.0, 120.0);
-          });
+          _swipeCtrl.value = (_swipeCtrl.value + d.delta.dx).clamp(-160.0, 160.0);
         },
-        onHorizontalDragEnd: (_) {
-          if (_artDragDx < -56) {
-            widget.bridge.skipNext();
-          } else if (_artDragDx > 56) {
-            widget.bridge.skipPrevious();
-          }
-          setState(() => _artDragDx = 0.0);
-        },
-        child: AnimatedScale(
-          scale: isPlaying ? 1.0 : 0.92,
-          duration: const Duration(milliseconds: 380),
-          curve: AziSprings.smoothOut,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: AziSprings.smoothOut,
-            transform: Matrix4.translationValues(_artDragDx * 0.45, 0, 0),
-            constraints: const BoxConstraints(maxWidth: 340, maxHeight: 340),
+        onHorizontalDragEnd: _handleSwipeEnd,
+        child: AnimatedBuilder(
+          animation: Listenable.merge(<Listenable>[_coverBounceCtrl, _swipeCtrl]),
+          builder: (context, child) {
+            final bounceScale = _coverBounceCtrl.value.clamp(0.80, 1.06);
+            final dx = _swipeCtrl.value;
+            final angle = (dx / 160.0) * 0.06;
+            return Transform.translate(
+              offset: Offset(dx * 0.65, 0),
+              child: Transform.rotate(
+                angle: angle,
+                child: Transform.scale(
+                  scale: bounceScale,
+                  child: child,
+                ),
+              ),
+            );
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 348, maxHeight: 348),
             child: AspectRatio(
               aspectRatio: 1.0,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: colors.panelElevated,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: colors.hairlineStrong),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Color(_palette.dominantArgb).withValues(alpha: 0.45),
-                      blurRadius: 46,
-                      spreadRadius: -6,
-                      offset: const Offset(0, 16),
-                    ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _artBytes != null && _artBytes!.isNotEmpty
-                    ? Image.memory(
-                        _artBytes!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, __, ___) => _artworkFallback(colors),
-                      )
-                    : _artworkFallback(colors),
+              child: _ArtworkFrame(
+                bytes: _artBytes,
+                cachePx: cachePx,
+                borderRadius: 26,
+                shadowColor: Color(_palette.dominantArgb),
+                shadowStrength: widget.bridge.state.playback.isPlaying
+                    ? 0.54
+                    : 0.28,
+                colors: colors,
               ),
             ),
           ),
@@ -621,25 +862,16 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     );
   }
 
-  Widget _artworkFallback(AziStudioColors colors) {
-    return Center(
-      child: AziIcon(
-        AziIconKind.music,
-        size: 64,
-        color: colors.textMuted,
-      ),
-    );
-  }
+  Widget _buildKaraokeStage({
+    required AudioTrackItem track,
+    required AziStudioColors colors,
+    required AziStudioTypography type,
+  }) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final miniPx = (42 * dpr).round().clamp(64, 160);
 
-  Widget _buildKaraokeStage(
-    AudioTrackItem track,
-    int posMs,
-    AziStudioColors colors,
-    AziStudioTypography type,
-  ) {
     return Column(
       children: <Widget>[
-        // Compact header strip showing miniature cover + title smoothly above karaoke
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
@@ -650,12 +882,17 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
           child: Row(
             children: <Widget>[
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(9),
                 child: SizedBox(
-                  width: 40,
-                  height: 40,
+                  width: 42,
+                  height: 42,
                   child: _artBytes != null && _artBytes!.isNotEmpty
-                      ? Image.memory(_artBytes!, fit: BoxFit.cover)
+                      ? Image.memory(
+                          _artBytes!,
+                          fit: BoxFit.cover,
+                          cacheWidth: miniPx,
+                          cacheHeight: miniPx,
+                        )
                       : ColoredBox(
                           color: colors.panelElevated,
                           child: Center(
@@ -668,7 +905,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                         ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -691,13 +928,20 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
             ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Expanded(
           child: _loadingLyrics
               ? Center(
-                  child: Text(
-                    'Загрузка SyncLRC…',
-                    style: type.body.copyWith(color: colors.textSecondary),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      AziSpinner(size: 18, color: colors.accent),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Загрузка SyncLRC…',
+                        style: type.body.copyWith(color: colors.textSecondary),
+                      ),
+                    ],
                   ),
                 )
               : (_lyrics == null || _lyrics!.lines.isEmpty)
@@ -710,19 +954,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   : ShaderMask(
                       blendMode: BlendMode.dstIn,
                       shaderCallback: (bounds) {
-                        final fs = _fadeShader;
-                        if (fs != null) {
-                          fs
-                            ..setFloat(0, bounds.width)
-                            ..setFloat(1, bounds.height)
-                            ..setFloat(2, 0.14)
-                            ..setFloat(3, 0.18);
-                          return fs;
-                        }
                         return const LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          stops: <double>[0.0, 0.14, 0.82, 1.0],
+                          stops: <double>[0.0, 0.14, 0.84, 1.0],
                           colors: <Color>[
                             Color(0x00FFFFFF),
                             Color(0xFFFFFFFF),
@@ -731,60 +966,79 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                           ],
                         ).createShader(bounds);
                       },
-                      child: ListView.builder(
-                        controller: _lyricsScrollCtrl,
-                        physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.symmetric(vertical: 84),
-                        itemCount: _lyrics!.lines.length,
-                        itemBuilder: (context, idx) {
-                          final LyricLine line = _lyrics!.lines[idx];
-                          final isPlain = _lyrics!.mode == 'plain';
-                          final isActive = !isPlain && idx == _activeLineIndex;
-                          final isPast = !isPlain &&
-                              _activeLineIndex >= 0 &&
-                              idx < _activeLineIndex;
-                          final key = _lineKeys.putIfAbsent(idx, GlobalKey.new);
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _activeLineNotifier,
+                        builder: (context, activeIdx, _) {
+                          final lyrics = _lyrics!;
+                          final isPlain = lyrics.mode == 'plain';
+                          return ListView.builder(
+                            controller: _lyricsScrollCtrl,
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(vertical: 84),
+                            itemCount: lyrics.lines.length,
+                            itemBuilder: (context, idx) {
+                              final LyricLine line = lyrics.lines[idx];
+                              final isActive = !isPlain && idx == activeIdx;
+                              final isPast = !isPlain &&
+                                  activeIdx >= 0 &&
+                                  idx < activeIdx;
+                              final key =
+                                  _lineKeys.putIfAbsent(idx, GlobalKey.new);
 
-                          return GestureDetector(
-                            key: key,
-                            behavior: HitTestBehavior.opaque,
-                            onTap: isPlain
-                                ? null
-                                : () {
-                                    HapticFeedback.selectionClick();
-                                    widget.bridge.seekTo(line.startMs);
-                                    _lastBridgePosMs = line.startMs;
-                                    _displayPosMs = line.startMs.toDouble();
-                                    _lastPosTimestamp = DateTime.now();
-                                    setState(() => _activeLineIndex = idx);
-                                  },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 11,
-                                horizontal: 6,
-                              ),
-                              child: RepaintBoundary(
-                                child: AnimatedOpacity(
-                                  duration: const Duration(milliseconds: 260),
-                                  curve: AziSprings.smoothOut,
-                                  opacity: isPlain
-                                      ? 0.90
-                                      : isActive
-                                          ? 1.0
-                                          : isPast
-                                              ? 0.42
-                                              : 0.34,
-                                  child: _FixedGeometryKaraokeLine(
-                                    line: line,
-                                    posMs: posMs,
-                                    isActive: isActive,
-                                    isPast: isPast,
-                                    isPlain: isPlain,
-                                    colors: colors,
+                              return GestureDetector(
+                                key: key,
+                                behavior: HitTestBehavior.opaque,
+                                onTap: isPlain
+                                    ? null
+                                    : () {
+                                        HapticFeedback.selectionClick();
+                                        _lastBridgePosMs = line.startMs;
+                                        _lastPosTimestamp = DateTime.now();
+                                        _posMsNotifier.value =
+                                            line.startMs.toDouble();
+                                        _activeLineNotifier.value = idx;
+                                        _scrollToLine(idx);
+                                        widget.bridge.seekTo(line.startMs);
+                                      },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 11,
+                                    horizontal: 6,
                                   ),
+                                  child: isActive
+                                      ? RepaintBoundary(
+                                          child: ValueListenableBuilder<double>(
+                                            valueListenable: _posMsNotifier,
+                                            builder: (context, posDouble, _) {
+                                              return _FixedGeometryActiveKaraokeLine(
+                                                line: line,
+                                                posMs: posDouble.round(),
+                                                colors: colors,
+                                              );
+                                            },
+                                          ),
+                                        )
+                                      : Text(
+                                          line.text,
+                                          style: TextStyle(
+                                            fontFamily: 'PlusJakartaSans',
+                                            fontSize: isPlain ? 20 : 25,
+                                            height: 1.28,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.45,
+                                            color: colors.textPrimary
+                                                .withValues(
+                                              alpha: isPlain
+                                                  ? 0.90
+                                                  : isPast
+                                                      ? 0.42
+                                                      : 0.34,
+                                            ),
+                                          ),
+                                        ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -795,44 +1049,94 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   }
 }
 
-/// Renders a SyncLRC line with STRICTLY FIXED word geometry.
-/// Unlike the previous AnimatedContainer padding/border approach, words NEVER
-/// shift width or jump lines during karaoke progression — only a smooth
-/// horizontal ShaderMask fill and tiny vertical lift animate at 60/120fps.
-class _FixedGeometryKaraokeLine extends StatelessWidget {
-  const _FixedGeometryKaraokeLine({
+class _ArtworkFrame extends StatelessWidget {
+  const _ArtworkFrame({
+    required this.bytes,
+    required this.cachePx,
+    required this.borderRadius,
+    required this.shadowColor,
+    required this.shadowStrength,
+    required this.colors,
+  });
+
+  final Uint8List? bytes;
+  final int cachePx;
+  final double borderRadius;
+  final Color shadowColor;
+  final double shadowStrength;
+  final AziStudioColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.panelElevated,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: colors.glassBorder, width: 1),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: shadowColor.withValues(alpha: shadowStrength.clamp(0.0, 0.7)),
+            blurRadius: 48,
+            spreadRadius: -8,
+            offset: const Offset(0, 18),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: bytes != null && bytes!.isNotEmpty
+          ? Image.memory(
+              bytes!,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              cacheWidth: cachePx,
+              cacheHeight: cachePx,
+              errorBuilder: (_, __, ___) => Center(
+                child: AziIcon(
+                  AziIconKind.music,
+                  size: 64,
+                  color: colors.textMuted,
+                ),
+              ),
+            )
+          : Center(
+              child: AziIcon(
+                AziIconKind.music,
+                size: 64,
+                color: colors.textMuted,
+              ),
+            ),
+    );
+  }
+}
+
+/// Active SyncLRC line with strictly fixed word geometry (zero line jitter).
+/// Only the single active line uses per-word ShaderMask fill at 60/120fps.
+class _FixedGeometryActiveKaraokeLine extends StatelessWidget {
+  const _FixedGeometryActiveKaraokeLine({
     required this.line,
     required this.posMs,
-    required this.isActive,
-    required this.isPast,
-    required this.isPlain,
     required this.colors,
   });
 
   final LyricLine line;
   final int posMs;
-  final bool isActive;
-  final bool isPast;
-  final bool isPlain;
   final AziStudioColors colors;
 
   @override
   Widget build(BuildContext context) {
     final baseStyle = TextStyle(
       fontFamily: 'PlusJakartaSans',
-      fontSize: isPlain ? 20 : 25,
+      fontSize: 25,
       height: 1.28,
       fontWeight: FontWeight.w700,
       letterSpacing: -0.45,
       color: colors.textPrimary,
     );
 
-    if (isPlain || line.words.isEmpty) {
+    if (line.words.isEmpty) {
       return Text(
         line.text,
-        style: baseStyle.copyWith(
-          color: isActive ? colors.accent : colors.textPrimary,
-        ),
+        style: baseStyle.copyWith(color: colors.accent),
       );
     }
 
@@ -841,13 +1145,9 @@ class _FixedGeometryKaraokeLine extends StatelessWidget {
       runSpacing: 4,
       children: line.words.map<Widget>((LyricWord word) {
         final int dur = math.max<int>(word.endMs - word.startMs, 1);
-        final double progress = isPast
-            ? 1.0
-            : isActive
-                ? ((posMs - word.startMs) / dur).clamp(0.0, 1.0)
-                : 0.0;
+        final double progress = ((posMs - word.startMs) / dur).clamp(0.0, 1.0);
         final bool isCurrentWord =
-            isActive && posMs >= word.startMs && posMs <= word.endMs;
+            posMs >= word.startMs && posMs <= word.endMs;
         final double liftY = isCurrentWord ? -2.0 : 0.0;
 
         return Transform.translate(
@@ -857,7 +1157,10 @@ class _FixedGeometryKaraokeLine extends StatelessWidget {
             shaderCallback: (bounds) {
               if (progress <= 0.0) {
                 return LinearGradient(
-                  colors: <Color>[colors.textPrimary, colors.textPrimary],
+                  colors: <Color>[
+                    colors.textPrimary.withValues(alpha: 0.56),
+                    colors.textPrimary.withValues(alpha: 0.56),
+                  ],
                 ).createShader(bounds);
               }
               if (progress >= 1.0) {

@@ -1,6 +1,9 @@
-import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
 import '../bridge/azi_bridge.dart';
+import '../theme/azi_studio_theme.dart';
+import 'azi_studio_icons.dart';
 
 class AziLogoMark extends StatelessWidget {
   const AziLogoMark({
@@ -14,13 +17,13 @@ class AziLogoMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AziStudioTheme.colorsOf(context);
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
         painter: _AziLogoPainter(
-          strokeColor: primaryColor ?? scheme.onSurface,
+          strokeColor: primaryColor ?? colors.textPrimary,
         ),
       ),
     );
@@ -44,7 +47,8 @@ class _AziLogoPainter extends CustomPainter {
       ..color = strokeColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.butt;
+      ..strokeCap = StrokeCap.butt
+      ..isAntiAlias = true;
 
     final arcPath = Path()
       ..moveTo(24, 5)
@@ -58,7 +62,8 @@ class _AziLogoPainter extends CustomPainter {
 
     final fillPaint = Paint()
       ..color = strokeColor
-      ..style = PaintingStyle.fill;
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
 
     final chevronPath = Path()
       ..moveTo(24, 11)
@@ -161,17 +166,25 @@ class _ArtworkBoxState extends State<ArtworkBox> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AziStudioTheme.colorsOf(context);
     final bytes = _bytes;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (widget.size * dpr).round().clamp(64, 960);
 
     return Container(
       width: widget.size,
       height: widget.size,
       decoration: BoxDecoration(
         color: widget.isActive
-            ? scheme.primaryContainer
-            : scheme.surfaceContainerHigh,
+            ? colors.accent.withValues(alpha: colors.isDark ? 0.16 : 0.12)
+            : colors.panelElevated,
         borderRadius: BorderRadius.circular(widget.borderRadius),
+        border: Border.all(
+          color: widget.isActive
+              ? colors.accent.withValues(alpha: 0.35)
+              : colors.hairline,
+          width: 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: AnimatedSwitcher(
@@ -185,23 +198,25 @@ class _ArtworkBoxState extends State<ArtworkBox> {
                 height: widget.size,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
+                cacheWidth: cachePx,
+                cacheHeight: cachePx,
               )
-            : Icon(
-                widget.isActive
-                    ? Icons.graphic_eq_rounded
-                    : Icons.music_note_rounded,
+            : Center(
                 key: ValueKey<bool>(widget.isActive),
-                size: widget.iconSize,
-                color: widget.isActive
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
+                child: AziIcon(
+                  widget.isActive
+                      ? AziIconKind.graphicEq
+                      : AziIconKind.music,
+                  size: widget.iconSize,
+                  color: widget.isActive ? colors.accent : colors.textMuted,
+                ),
               ),
       ),
     );
   }
 }
 
-/// Crisp physical press wrapper (subtle inward micro-press instead of ballooning glow).
+/// Crisp physical press wrapper (pure WidgetsApp, zero Material).
 class AziSpringTap extends StatefulWidget {
   const AziSpringTap({
     super.key,
@@ -229,9 +244,9 @@ class _AziSpringTapState extends State<AziSpringTap> {
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
+      onPointerDown: widget.onTap == null ? null : (_) => _setPressed(true),
+      onPointerUp: widget.onTap == null ? null : (_) => _setPressed(false),
+      onPointerCancel: widget.onTap == null ? null : (_) => _setPressed(false),
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
         duration: const Duration(milliseconds: 110),

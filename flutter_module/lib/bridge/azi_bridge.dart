@@ -1235,10 +1235,179 @@ class AziBridgeController extends ChangeNotifier {
       <String, Future<Uint8List?>>{};
   final Map<String, SyncLrcLyrics> _lyricsCache = <String, SyncLrcLyrics>{};
 
+  /// Isolated high-frequency playback notifiers so position ticks never rebuild
+  /// the entire app shell, library list, chat, plugins, or profile screens.
+  final ValueNotifier<PlaybackState> playbackNotifier =
+      ValueNotifier<PlaybackState>(const PlaybackState());
+  final ValueNotifier<int> positionMsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
+
+  String? _lastPluginsJson;
+  String? _lastShaderOverridesJson;
+
   AziPlayerState get state => _state;
   bool get isSigningIn => _isSigningIn;
   String? get authError => _authError;
   String? get authHint => _authHint;
+
+  void _syncPlaybackNotifiers(PlaybackState next) {
+    final prev = playbackNotifier.value;
+    if (prev.currentTrackKey != next.currentTrackKey ||
+        prev.isPlaying != next.isPlaying ||
+        prev.positionMs != next.positionMs ||
+        prev.durationMs != next.durationMs ||
+        prev.shuffleEnabled != next.shuffleEnabled ||
+        prev.repeatMode != next.repeatMode ||
+        prev.hasActiveQueue != next.hasActiveQueue ||
+        prev.disqualifiedBySkip != next.disqualifiedBySkip) {
+      playbackNotifier.value = next;
+    }
+    if (positionMsNotifier.value != next.positionMs) {
+      positionMsNotifier.value = next.positionMs;
+    }
+    if (isPlayingNotifier.value != next.isPlaying) {
+      isPlayingNotifier.value = next.isPlaying;
+    }
+  }
+
+  bool _isOnlyPlaybackPositionTick(
+    AziPlayerState prev,
+    AziPlayerState next,
+    String? prevPluginsJson,
+    String? nextPluginsJson,
+    String? prevShaderJson,
+    String? nextShaderJson,
+  ) {
+    if (prev.authMode != next.authMode ||
+        prev.currentUid != next.currentUid ||
+        prev.userEmail != next.userEmail ||
+        prev.isChiefAdmin != next.isChiefAdmin ||
+        prev.googleSignInAvailable != next.googleSignInAvailable ||
+        prev.profileStatus != next.profileStatus ||
+        prev.profileError != next.profileError ||
+        prev.isProcessingMedia != next.isProcessingMedia ||
+        prev.lastUnlockedBadgeId != next.lastUnlockedBadgeId ||
+        prev.unlockedBadgeNonce != next.unlockedBadgeNonce ||
+        prev.darkTheme != next.darkTheme ||
+        prev.accentPalette != next.accentPalette ||
+        prev.sortOrder != next.sortOrder ||
+        prev.hasAudioPermission != next.hasAudioPermission ||
+        prev.isLoadingTracks != next.isLoadingTracks ||
+        prev.searchQuery != next.searchQuery ||
+        prev.favoritesOnly != next.favoritesOnly ||
+        prev.rustLoaded != next.rustLoaded ||
+        prev.safeModeEnabled != next.safeModeEnabled ||
+        prev.lastCrash?.message != next.lastCrash?.message ||
+        prev.lastCrash?.timestampMs != next.lastCrash?.timestampMs ||
+        prevPluginsJson != nextPluginsJson ||
+        prevShaderJson != nextShaderJson ||
+        prev.volume != next.volume ||
+        prev.currentTrack?.trackKey != next.currentTrack?.trackKey ||
+        prev.currentTrack?.title != next.currentTrack?.title ||
+        prev.currentTrack?.artist != next.currentTrack?.artist ||
+        prev.currentTrack?.qualityLabel != next.currentTrack?.qualityLabel ||
+        prev.playback.currentTrackKey != next.playback.currentTrackKey ||
+        prev.playback.isPlaying != next.playback.isPlaying ||
+        prev.playback.shuffleEnabled != next.playback.shuffleEnabled ||
+        prev.playback.repeatMode != next.playback.repeatMode ||
+        prev.playback.hasActiveQueue != next.playback.hasActiveQueue ||
+        prev.playback.disqualifiedBySkip != next.playback.disqualifiedBySkip ||
+        prev.chatKeysReady != next.chatKeysReady ||
+        prev.activeChatId != next.activeChatId ||
+        prev.activeChatPeerUid != next.activeChatPeerUid ||
+        prev.activeChatFingerprint != next.activeChatFingerprint ||
+        prev.isRecordingVoice != next.isRecordingVoice ||
+        prev.recordingElapsedMs != next.recordingElapsedMs ||
+        prev.playingVoiceMessageId != next.playingVoiceMessageId ||
+        prev.voicePlaybackPosMs != next.voicePlaybackPosMs ||
+        prev.voicePlaybackDurMs != next.voicePlaybackDurMs ||
+        prev.isVoicePlaying != next.isVoicePlaying ||
+        prev.activeCall?.callId != next.activeCall?.callId ||
+        prev.activeCall?.status != next.activeCall?.status ||
+        prev.incomingCall?.callId != next.incomingCall?.callId ||
+        prev.incomingCall?.status != next.incomingCall?.status ||
+        prev.callMuted != next.callMuted ||
+        prev.callSpeaker != next.callSpeaker ||
+        prev.callFingerprint != next.callFingerprint ||
+        prev.callDurationSec != next.callDurationSec) {
+      return false;
+    }
+
+    if (prev.tracks.length != next.tracks.length ||
+        prev.favoriteTrackKeys.length != next.favoriteTrackKeys.length ||
+        !setEquals(prev.favoriteTrackKeys, next.favoriteTrackKeys) ||
+        prev.myNicknameRequests.length != next.myNicknameRequests.length ||
+        prev.myShortNickAccessRequests.length !=
+            next.myShortNickAccessRequests.length ||
+        prev.adminPendingRequests.length != next.adminPendingRequests.length ||
+        prev.adminPendingShortNickRequests.length !=
+            next.adminPendingShortNickRequests.length ||
+        prev.adminPendingMedia.length != next.adminPendingMedia.length ||
+        prev.incomingChatRequests.length != next.incomingChatRequests.length ||
+        prev.outgoingChatRequests.length != next.outgoingChatRequests.length ||
+        prev.chats.length != next.chats.length ||
+        prev.activeChatMessages.length != next.activeChatMessages.length ||
+        prev.approvedCustomEmojis.length != next.approvedCustomEmojis.length ||
+        prev.myCustomEmojis.length != next.myCustomEmojis.length ||
+        prev.adminPendingCustomEmojis.length !=
+            next.adminPendingCustomEmojis.length ||
+        prev.adminMessageReports.length != next.adminMessageReports.length ||
+        prev.badgeCatalog.length != next.badgeCatalog.length) {
+      return false;
+    }
+
+    final pm = prev.myProfile;
+    final nm = next.myProfile;
+    if ((pm == null) != (nm == null)) return false;
+    if (pm != null && nm != null) {
+      if (pm.uid != nm.uid ||
+          pm.displayName != nm.displayName ||
+          pm.bio != nm.bio ||
+          pm.primaryNickname != nm.primaryNickname ||
+          pm.extraNicknames.length != nm.extraNicknames.length ||
+          pm.badges.length != nm.badges.length ||
+          pm.isAdmin != nm.isAdmin ||
+          pm.verified != nm.verified ||
+          pm.shortNicknameAllowed != nm.shortNicknameAllowed ||
+          pm.hasPendingMedia != nm.hasPendingMedia ||
+          pm.pendingMediaRejectedReason != nm.pendingMediaRejectedReason ||
+          pm.avatarUpdatedAt != nm.avatarUpdatedAt ||
+          pm.bannerUpdatedAt != nm.bannerUpdatedAt ||
+          pm.bannerKind != nm.bannerKind ||
+          pm.fullListensCount != nm.fullListensCount) {
+        return false;
+      }
+    }
+
+    if (prev.chats.isNotEmpty) {
+      for (int i = 0; i < prev.chats.length; i++) {
+        if (prev.chats[i].chatId != next.chats[i].chatId ||
+            prev.chats[i].lastMessageAtMs != next.chats[i].lastMessageAtMs ||
+            prev.chats[i].peerDisplayName != next.chats[i].peerDisplayName) {
+          return false;
+        }
+      }
+    }
+
+    if (prev.activeChatMessages.isNotEmpty) {
+      final a = prev.activeChatMessages.last;
+      final b = next.activeChatMessages.last;
+      if (a.messageId != b.messageId ||
+          a.decrypted != b.decrypted ||
+          a.reactions.length != b.reactions.length) {
+        return false;
+      }
+    }
+
+    if (prev.tracks.isNotEmpty) {
+      if (prev.tracks.first.trackKey != next.tracks.first.trackKey ||
+          prev.tracks.last.trackKey != next.tracks.last.trackKey) {
+        return false;
+      }
+    }
+
+    return true;
+  }
 
   Future<void> _bootstrap() async {
     try {
@@ -1246,7 +1415,10 @@ class AziBridgeController extends ChangeNotifier {
         'getInitialState',
       );
       if (initial != null) {
+        _lastPluginsJson = initial['pluginsJson'] as String?;
+        _lastShaderOverridesJson = initial['shaderOverridesJson'] as String?;
         _state = AziPlayerState.fromMap(initial);
+        _syncPlaybackNotifiers(_state.playback);
         AziCrashShield.instance.syncFromNative(
           safeModeEnabled: _state.safeModeEnabled,
           lastNativeCrash: _state.lastCrash,
@@ -1264,7 +1436,30 @@ class AziBridgeController extends ChangeNotifier {
 
   void _onEvent(dynamic raw) {
     if (raw is Map<Object?, Object?>) {
-      _state = AziPlayerState.fromMap(raw);
+      final prevState = _state;
+      final prevPluginsJson = _lastPluginsJson;
+      final prevShaderJson = _lastShaderOverridesJson;
+      final nextPluginsJson = raw['pluginsJson'] as String?;
+      final nextShaderJson = raw['shaderOverridesJson'] as String?;
+
+      final nextState = AziPlayerState.fromMap(raw);
+      _state = nextState;
+      _lastPluginsJson = nextPluginsJson;
+      _lastShaderOverridesJson = nextShaderJson;
+
+      _syncPlaybackNotifiers(nextState.playback);
+
+      if (_isOnlyPlaybackPositionTick(
+        prevState,
+        nextState,
+        prevPluginsJson,
+        nextPluginsJson,
+        prevShaderJson,
+        nextShaderJson,
+      )) {
+        return;
+      }
+
       AziCrashShield.instance.syncFromNative(
         safeModeEnabled: _state.safeModeEnabled,
         lastNativeCrash: _state.lastCrash,
@@ -2318,6 +2513,9 @@ class AziBridgeController extends ChangeNotifier {
   @override
   void dispose() {
     _eventSub?.cancel();
+    playbackNotifier.dispose();
+    positionMsNotifier.dispose();
+    isPlayingNotifier.dispose();
     super.dispose();
   }
 }

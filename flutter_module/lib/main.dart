@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' as compat;
 
 import 'bridge/azi_bridge.dart';
 import 'screens/auth_screen.dart';
@@ -10,7 +9,6 @@ import 'screens/library_screen.dart';
 import 'services/azi_crash_shield.dart';
 import 'services/azi_rust_service.dart';
 import 'theme/azi_studio_theme.dart';
-import 'theme/azi_theme.dart';
 import 'widgets/azi_studio_ui.dart';
 
 void main() {
@@ -92,11 +90,6 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
         final generation = AziCrashShield.instance.resetGeneration;
         _syncSystemUi(state.darkTheme);
 
-        final legacyPalette = AziAccentPalette.fromId(state.accentPalette);
-        final legacyTheme = state.darkTheme
-            ? AziTheme.dark(legacyPalette)
-            : AziTheme.light(legacyPalette);
-
         return AziStudioTheme(
           data: themeData,
           child: WidgetsApp(
@@ -105,7 +98,6 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
             color: themeData.colors.background,
             textStyle: themeData.typography.body,
             localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
-              compat.DefaultMaterialLocalizations.delegate,
               DefaultWidgetsLocalizations.delegate,
             ],
             pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) {
@@ -114,13 +106,7 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
                 transitionDuration: const Duration(milliseconds: 280),
                 reverseTransitionDuration: const Duration(milliseconds: 220),
                 pageBuilder: (context, animation, secondaryAnimation) =>
-                    compat.Theme(
-                  data: legacyTheme,
-                  child: compat.Material(
-                    type: compat.MaterialType.transparency,
-                    child: builder(context),
-                  ),
-                ),
+                    builder(context),
                 transitionsBuilder:
                     (context, animation, secondaryAnimation, child) {
                   final curved = CurvedAnimation(
@@ -133,60 +119,54 @@ class _AziPlayerAppState extends State<AziPlayerApp> {
             },
             home: Directionality(
               textDirection: TextDirection.ltr,
-              child: compat.Theme(
-                data: legacyTheme,
-                child: compat.Material(
-                  type: compat.MaterialType.transparency,
-                  child: ColoredBox(
-                    color: themeData.colors.background,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
-                          switchInCurve: const Interval(
-                            0.28,
-                            1.0,
-                            curve: Curves.easeOutCubic,
-                          ),
-                          switchOutCurve: const Interval(
-                            0.0,
-                            0.32,
-                            curve: Curves.easeInCubic,
-                          ),
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(opacity: animation, child: child),
-                          child: state.isAuthenticated
-                              ? LibraryScreen(
-                                  key: ValueKey<String>('library_$generation'),
-                                  bridge: _bridge,
-                                )
-                              : AuthScreen(
-                                  key: ValueKey<String>('auth_$generation'),
-                                  bridge: _bridge,
-                                ),
-                        ),
-                        if (activeCrash != null)
-                          Positioned.fill(
-                            child: AziCrashShieldOverlay(
-                              report: activeCrash,
-                              onContinue: () => unawaited(
-                                _bridge.clearLastCrashReport(),
-                              ),
-                              onEnableSafeMode: () async {
-                                await _bridge.disableAllPlugins();
-                                await _bridge.clearLastCrashReport();
-                                AziCrashShield.instance.reloadScreen();
-                              },
-                              onReloadScreen: () {
-                                unawaited(_bridge.clearLastCrashReport());
-                                AziCrashShield.instance.reloadScreen();
-                              },
+              child: ColoredBox(
+                color: themeData.colors.background,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      switchInCurve: const Interval(
+                        0.28,
+                        1.0,
+                        curve: Curves.easeOutCubic,
+                      ),
+                      switchOutCurve: const Interval(
+                        0.0,
+                        0.32,
+                        curve: Curves.easeInCubic,
+                      ),
+                      transitionBuilder: (child, animation) =>
+                          FadeTransition(opacity: animation, child: child),
+                      child: state.isAuthenticated
+                          ? LibraryScreen(
+                              key: ValueKey<String>('library_$generation'),
+                              bridge: _bridge,
+                            )
+                          : AuthScreen(
+                              key: ValueKey<String>('auth_$generation'),
+                              bridge: _bridge,
                             ),
-                          ),
-                      ],
                     ),
-                  ),
+                    if (activeCrash != null)
+                      Positioned.fill(
+                        child: AziCrashShieldOverlay(
+                          report: activeCrash,
+                          onContinue: () => unawaited(
+                            _bridge.clearLastCrashReport(),
+                          ),
+                          onEnableSafeMode: () async {
+                            await _bridge.disableAllPlugins();
+                            await _bridge.clearLastCrashReport();
+                            AziCrashShield.instance.reloadScreen();
+                          },
+                          onReloadScreen: () {
+                            unawaited(_bridge.clearLastCrashReport());
+                            AziCrashShield.instance.reloadScreen();
+                          },
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),

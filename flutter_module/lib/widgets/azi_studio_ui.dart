@@ -1,8 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -507,7 +505,7 @@ class AziToggle extends StatelessWidget {
   }
 }
 
-/// Horizontal scrollable segmented tab rail with glowing active underline.
+/// Horizontal scrollable segmented tab rail with sliding spring active pill.
 /// Eliminates clipping on admin moderation tabs (`Доступ 3+`, `Никнеймы`, `Медиа`, `Эмодзи`, `Жалобы`).
 class AziSegmentedRail extends StatelessWidget {
   const AziSegmentedRail({
@@ -532,21 +530,28 @@ class AziSegmentedRail extends StatelessWidget {
       child: Row(
         children: List<Widget>.generate(labels.length, (i) {
           final active = i == selectedIndex;
-          final badgeCount = (badges != null && i < badges!.length) ? badges![i] : 0;
+          final badgeCount =
+              (badges != null && i < badges!.length) ? badges![i] : 0;
           return Padding(
             padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 6),
             child: AziSpringPress(
+              scaleDown: 0.94,
               onTap: () => onSelected(i),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: AziSprings.smoothOut,
                 constraints: const BoxConstraints(minHeight: 48),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
-                  color: active ? colors.panelElevated : const Color(0x00000000),
-                  borderRadius: BorderRadius.circular(12),
+                  color: active
+                      ? colors.accent.withValues(alpha: colors.isDark ? 0.16 : 0.12)
+                      : colors.panelSubtle.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(13),
                   border: Border.all(
-                    color: active ? colors.hairlineStrong : colors.hairline,
+                    color: active
+                        ? colors.accent.withValues(alpha: 0.45)
+                        : colors.hairline,
                     width: 1,
                   ),
                 ),
@@ -562,16 +567,22 @@ class AziSegmentedRail extends StatelessWidget {
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 13,
-                            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                            color: active ? colors.textPrimary : colors.textSecondary,
+                            fontWeight:
+                                active ? FontWeight.w600 : FontWeight.w500,
+                            color: active
+                                ? colors.textPrimary
+                                : colors.textSecondary,
                           ),
                         ),
                         if (badgeCount > 0) ...<Widget>[
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
-                              color: colors.accent.withValues(alpha: 0.18),
+                              color: colors.accent.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -581,7 +592,9 @@ class AziSegmentedRail extends StatelessWidget {
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 color: colors.accent,
-                                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
@@ -590,8 +603,8 @@ class AziSegmentedRail extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: AziSprings.smoothOut,
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutBack,
                       height: 2,
                       width: active ? 22 : 0,
                       decoration: BoxDecoration(
@@ -614,17 +627,19 @@ class AziDockTabItem {
   const AziDockTabItem({
     required this.icon,
     required this.label,
+    this.activeIcon,
     this.badgeCount = 0,
   });
 
   final AziIconKind icon;
+  final AziIconKind? activeIcon;
   final String label;
   final int badgeCount;
 }
 
-/// Floating Dark Studio 4-tab dock bar with glowing active underline.
-/// Replaces the Material 3 pill NavigationBar.
-class AziDockNav extends StatelessWidget {
+/// Floating frosted-surface 4-tab dock bar with a physically sliding spring
+/// capsule indicator. Zero BackdropFilter blur passes for silky 120Hz scrolling.
+class AziDockNav extends StatefulWidget {
   const AziDockNav({
     super.key,
     required this.items,
@@ -637,104 +652,206 @@ class AziDockNav extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
+  State<AziDockNav> createState() => _AziDockNavState();
+}
+
+class _AziDockNavState extends State<AziDockNav>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pillCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pillCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: widget.selectedIndex.toDouble(),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant AziDockNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedIndex != widget.selectedIndex) {
+      _pillCtrl.animateWith(
+        SpringSimulation(
+          AziSprings.dockPill,
+          _pillCtrl.value,
+          widget.selectedIndex.toDouble(),
+          0.0,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pillCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final count = math.max(widget.items.length, 1);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(14, 0, 14, math.max(bottomInset, 10)),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            height: 64,
-            decoration: BoxDecoration(
-              color: colors.panel.withValues(alpha: colors.isDark ? 0.88 : 0.92),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: colors.hairlineStrong, width: 1),
+    return RepaintBoundary(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(14, 0, 14, math.max(bottomInset, 10)),
+        child: Container(
+          height: 64,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[colors.glassTop, colors.glassBottom],
             ),
-            child: Row(
-              children: List<Widget>.generate(items.length, (i) {
-                final item = items[i];
-                final active = i == selectedIndex;
-                return Expanded(
-                  child: Semantics(
-                    button: true,
-                    selected: active,
-                    label: item.label,
-                    child: AziSpringPress(
-                      scaleDown: 0.92,
-                      onTap: () => onSelected(i),
-                      child: SizedBox(
-                        height: 64,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: <Widget>[
-                                AziIcon(
-                                  item.icon,
-                                  size: 21,
-                                  color: active ? colors.accent : colors.textMuted,
-                                  strokeWidth: active ? 2.1 : 1.7,
-                                ),
-                                if (item.badgeCount > 0)
-                                  Positioned(
-                                    right: -6,
-                                    top: -4,
-                                    child: Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: colors.accent,
-                                        shape: BoxShape.circle,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: colors.glassBorder, width: 1),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: const Color(0xFF000000)
+                    .withValues(alpha: colors.isDark ? 0.42 : 0.08),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+                spreadRadius: -4,
+              ),
+            ],
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final tabW = constraints.maxWidth / count;
+              return Stack(
+                children: <Widget>[
+                  AnimatedBuilder(
+                    animation: _pillCtrl,
+                    builder: (context, _) {
+                      final clamped = _pillCtrl.value.clamp(
+                        -0.12,
+                        count - 0.88,
+                      );
+                      return Positioned(
+                        left: clamped * tabW,
+                        top: 0,
+                        bottom: 0,
+                        width: tabW,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: colors.accent.withValues(
+                              alpha: colors.isDark ? 0.14 : 0.10,
+                            ),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: colors.accent.withValues(
+                                alpha: colors.isDark ? 0.24 : 0.18,
+                              ),
+                              width: 1,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  Row(
+                    children: List<Widget>.generate(widget.items.length, (i) {
+                      final item = widget.items[i];
+                      final active = i == widget.selectedIndex;
+                      final shownIcon =
+                          active ? (item.activeIcon ?? item.icon) : item.icon;
+                      return Expanded(
+                        child: Semantics(
+                          button: true,
+                          selected: active,
+                          label: item.label,
+                          child: AziSpringPress(
+                            scaleDown: 0.90,
+                            onTap: () => widget.onSelected(i),
+                            child: SizedBox(
+                              height: 56,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: <Widget>[
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: <Widget>[
+                                      AnimatedScale(
+                                        scale: active ? 1.08 : 1.0,
+                                        duration:
+                                            const Duration(milliseconds: 220),
+                                        curve: Curves.easeOutBack,
+                                        child: AziIcon(
+                                          shownIcon,
+                                          size: 21,
+                                          color: active
+                                              ? colors.accent
+                                              : colors.textMuted,
+                                          strokeWidth: active ? 2.0 : 1.7,
+                                        ),
                                       ),
+                                      if (item.badgeCount > 0)
+                                        Positioned(
+                                          right: -7,
+                                          top: -4,
+                                          child: Container(
+                                            constraints: const BoxConstraints(
+                                              minWidth: 9,
+                                              minHeight: 9,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: colors.accent,
+                                              borderRadius:
+                                                  BorderRadius.circular(5),
+                                            ),
+                                            child: item.badgeCount > 1
+                                                ? Text(
+                                                    item.badgeCount > 9
+                                                        ? '9+'
+                                                        : '${item.badgeCount}',
+                                                    style: TextStyle(
+                                                      fontFamily: 'Inter',
+                                                      fontSize: 8.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: colors.onAccent,
+                                                    ),
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 10.5,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      letterSpacing: 0.08,
+                                      color: active
+                                          ? colors.textPrimary
+                                          : colors.textMuted,
                                     ),
                                   ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 10.5,
-                                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                                letterSpacing: 0.1,
-                                color: active ? colors.textPrimary : colors.textMuted,
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 240),
-                              curve: AziSprings.smoothOut,
-                              height: 2,
-                              width: active ? 18 : 0,
-                              decoration: BoxDecoration(
-                                color: colors.accent,
-                                borderRadius: BorderRadius.circular(1),
-                                boxShadow: active
-                                    ? <BoxShadow>[
-                                        BoxShadow(
-                                          color: colors.accent.withValues(alpha: 0.7),
-                                          blurRadius: 8,
-                                        ),
-                                      ]
-                                    : null,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   ),
-                );
-              }),
-            ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -871,212 +988,714 @@ class _AziScrubberPainter extends CustomPainter {
   }
 }
 
-/// Impeller GLSL Fragment Shader live cover-art backdrop with graceful
-/// fallback for host VM tests where runtime shaders aren't compiled.
-class AziShaderBackdrop extends StatefulWidget {
-  const AziShaderBackdrop({
+/// Zero-idle-cost ambient cover-art gradient backdrop.
+/// Smoothly crossfades its 3 soft radial orbs ONLY when the palette changes;
+/// rests at 0% GPU/CPU usage between track switches.
+class AziAmbientBackdrop extends StatefulWidget {
+  const AziAmbientBackdrop({
     super.key,
     required this.colors,
-    required this.isPlaying,
     required this.isDark,
-    this.energy = 0.25,
-    this.glowIntensity = 0.78,
-    this.speedMultiplier = 1.0,
-    this.vignetteStrength = 0.52,
+    this.glowIntensity = 0.75,
     this.child,
   });
 
   final List<Color> colors;
-  final bool isPlaying;
   final bool isDark;
-  final double energy;
   final double glowIntensity;
-  final double speedMultiplier;
-  final double vignetteStrength;
   final Widget? child;
 
   @override
-  State<AziShaderBackdrop> createState() => _AziShaderBackdropState();
+  State<AziAmbientBackdrop> createState() => _AziAmbientBackdropState();
 }
 
-class _AziShaderBackdropState extends State<AziShaderBackdrop>
+class _AziAmbientBackdropState extends State<AziAmbientBackdrop>
     with SingleTickerProviderStateMixin {
-  static ui.FragmentProgram? _cachedProgram;
-  static bool _loadAttempted = false;
+  late final AnimationController _fadeCtrl;
+  late Color _from0;
+  late Color _from1;
+  late Color _from2;
+  late Color _to0;
+  late Color _to1;
+  late Color _to2;
 
-  late final Ticker _ticker;
-  ui.FragmentShader? _shader;
-  double _time = 0.0;
-  Duration _lastElapsed = Duration.zero;
+  Color _pick(List<Color> list, int idx, Color fallback) =>
+      list.length > idx ? list[idx] : fallback;
 
   @override
   void initState() {
     super.initState();
-    _initShader();
-    _ticker = createTicker(_onTick)..start();
+    _to0 = _pick(widget.colors, 0, const Color(0xFF3E4566));
+    _to1 = _pick(widget.colors, 1, const Color(0xFF23283A));
+    _to2 = _pick(widget.colors, 2, const Color(0xFF5D4C3C));
+    _from0 = _to0;
+    _from1 = _to1;
+    _from2 = _to2;
+    _fadeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+      value: 1.0,
+    );
   }
 
-  Future<void> _initShader() async {
-    try {
-      if (!_loadAttempted) {
-        _loadAttempted = true;
-        _cachedProgram = await ui.FragmentProgram.fromAsset('shaders/studio_glow.frag');
-      }
-      final prog = _cachedProgram;
-      if (prog != null && mounted) {
-        setState(() {
-          _shader = prog.fragmentShader();
-        });
-      }
-    } catch (_) {
-      // Fallback gradient painter handles host VM tests / unsupported GPUs cleanly.
-    }
-  }
-
-  void _onTick(Duration elapsed) {
-    final dt = (elapsed - _lastElapsed).inMicroseconds / 1000000.0;
-    _lastElapsed = elapsed;
-    if (dt <= 0 || dt > 0.25) return;
-    final speed = widget.speedMultiplier.clamp(0.0, 3.0);
-    _time += dt * speed;
-    if (mounted) {
-      setState(() {});
+  @override
+  void didUpdateWidget(covariant AziAmbientBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next0 = _pick(widget.colors, 0, const Color(0xFF3E4566));
+    final next1 = _pick(widget.colors, 1, const Color(0xFF23283A));
+    final next2 = _pick(widget.colors, 2, const Color(0xFF5D4C3C));
+    if (next0 != _to0 ||
+        next1 != _to1 ||
+        next2 != _to2 ||
+        oldWidget.isDark != widget.isDark) {
+      final t = Curves.easeOutCubic.transform(_fadeCtrl.value);
+      _from0 = Color.lerp(_from0, _to0, t) ?? _to0;
+      _from1 = Color.lerp(_from1, _to1, t) ?? _to1;
+      _from2 = Color.lerp(_from2, _to2, t) ?? _to2;
+      _to0 = next0;
+      _to1 = next1;
+      _to2 = next2;
+      _fadeCtrl.forward(from: 0.0);
     }
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
-    _shader?.dispose();
+    _fadeCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final c0 = widget.colors.isNotEmpty
-        ? widget.colors[0]
-        : const Color(0xFF4A5072);
-    final c1 = widget.colors.length > 1
-        ? widget.colors[1]
-        : const Color(0xFF282C3E);
-    final c2 = widget.colors.length > 2
-        ? widget.colors[2]
-        : const Color(0xFF6B5C48);
-
-    return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          CustomPaint(
-            painter: _StudioShaderPainter(
-              shader: _shader,
-              time: _time,
-              energy: widget.energy,
-              isPlaying: widget.isPlaying,
-              glowIntensity: widget.glowIntensity,
-              vignette: widget.vignetteStrength,
-              isDark: widget.isDark,
-              c0: c0,
-              c1: c1,
-              c2: c2,
-            ),
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _fadeCtrl,
+            builder: (context, _) {
+              final t = Curves.easeOutCubic.transform(_fadeCtrl.value);
+              return CustomPaint(
+                painter: _AmbientGradientPainter(
+                  isDark: widget.isDark,
+                  glowIntensity: widget.glowIntensity,
+                  c0: Color.lerp(_from0, _to0, t) ?? _to0,
+                  c1: Color.lerp(_from1, _to1, t) ?? _to1,
+                  c2: Color.lerp(_from2, _to2, t) ?? _to2,
+                ),
+              );
+            },
           ),
-          if (widget.child != null) widget.child!,
-        ],
-      ),
+        ),
+        if (widget.child != null) widget.child!,
+      ],
     );
   }
 }
 
-class _StudioShaderPainter extends CustomPainter {
-  const _StudioShaderPainter({
-    required this.shader,
-    required this.time,
-    required this.energy,
-    required this.isPlaying,
-    required this.glowIntensity,
-    required this.vignette,
+class _AmbientGradientPainter extends CustomPainter {
+  const _AmbientGradientPainter({
     required this.isDark,
+    required this.glowIntensity,
     required this.c0,
     required this.c1,
     required this.c2,
   });
 
-  final ui.FragmentShader? shader;
-  final double time;
-  final double energy;
-  final bool isPlaying;
-  final double glowIntensity;
-  final double vignette;
   final bool isDark;
+  final double glowIntensity;
   final Color c0;
   final Color c1;
   final Color c2;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final activeShader = shader;
-    if (activeShader != null) {
-      activeShader
-        ..setFloat(0, size.width)
-        ..setFloat(1, size.height)
-        ..setFloat(2, time)
-        ..setFloat(3, energy.clamp(0.0, 1.0))
-        ..setFloat(4, isPlaying ? 1.0 : 0.0)
-        ..setFloat(5, glowIntensity.clamp(0.0, 1.6))
-        ..setFloat(6, vignette.clamp(0.0, 1.0))
-        ..setFloat(7, c0.r)
-        ..setFloat(8, c0.g)
-        ..setFloat(9, c0.b)
-        ..setFloat(10, c1.r)
-        ..setFloat(11, c1.g)
-        ..setFloat(12, c1.b)
-        ..setFloat(13, c2.r)
-        ..setFloat(14, c2.g)
-        ..setFloat(15, c2.b)
-        ..setFloat(16, isDark ? 1.0 : 0.0);
+    final rect = Offset.zero & size;
+    final base = isDark ? const Color(0xFF08080B) : const Color(0xFFF5F4F0);
+    final g = glowIntensity.clamp(0.15, 1.35);
 
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()..shader = activeShader,
+    canvas.drawRect(rect, Paint()..color = base);
+
+    final orb0 = RadialGradient(
+      center: const Alignment(-0.45, -0.58),
+      radius: 1.05,
+      colors: <Color>[
+        c0.withValues(alpha: (isDark ? 0.50 : 0.24) * g),
+        base.withValues(alpha: 0.0),
+      ],
+    );
+    canvas.drawRect(rect, Paint()..shader = orb0.createShader(rect));
+
+    final orb1 = RadialGradient(
+      center: const Alignment(0.58, -0.08),
+      radius: 0.96,
+      colors: <Color>[
+        c1.withValues(alpha: (isDark ? 0.42 : 0.18) * g),
+        base.withValues(alpha: 0.0),
+      ],
+    );
+    canvas.drawRect(rect, Paint()..shader = orb1.createShader(rect));
+
+    final orb2 = RadialGradient(
+      center: const Alignment(-0.18, 0.72),
+      radius: 1.08,
+      colors: <Color>[
+        c2.withValues(alpha: (isDark ? 0.34 : 0.15) * g),
+        base.withValues(alpha: 0.0),
+      ],
+    );
+    canvas.drawRect(rect, Paint()..shader = orb2.createShader(rect));
+
+    final vignette = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: <Color>[
+        base.withValues(alpha: isDark ? 0.10 : 0.0),
+        base.withValues(alpha: 0.0),
+        base.withValues(alpha: isDark ? 0.44 : 0.20),
+      ],
+      stops: const <double>[0.0, 0.5, 1.0],
+    );
+    canvas.drawRect(rect, Paint()..shader = vignette.createShader(rect));
+  }
+
+  @override
+  bool shouldRepaint(covariant _AmbientGradientPainter oldDelegate) {
+    return oldDelegate.isDark != isDark ||
+        oldDelegate.glowIntensity != glowIntensity ||
+        oldDelegate.c0 != c0 ||
+        oldDelegate.c1 != c1 ||
+        oldDelegate.c2 != c2;
+  }
+}
+
+/// Bouncy spring favorite heart button (>= 48x48dp hit target).
+class AziPopHeartButton extends StatefulWidget {
+  const AziPopHeartButton({
+    super.key,
+    required this.isFavorite,
+    required this.onPressed,
+    this.activeColor,
+    this.inactiveColor,
+    this.size = 22,
+    this.backgroundColor,
+    this.semanticsLabel,
+  });
+
+  final bool isFavorite;
+  final VoidCallback onPressed;
+  final Color? activeColor;
+  final Color? inactiveColor;
+  final double size;
+  final Color? backgroundColor;
+  final String? semanticsLabel;
+
+  @override
+  State<AziPopHeartButton> createState() => _AziPopHeartButtonState();
+}
+
+class _AziPopHeartButtonState extends State<AziPopHeartButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _popCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _popCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant AziPopHeartButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isFavorite && widget.isFavorite) {
+      _popCtrl.value = 0.72;
+      _popCtrl.animateWith(
+        SpringSimulation(AziSprings.heartPop, 0.72, 1.0, 4.2),
       );
-      return;
+    } else if (oldWidget.isFavorite && !widget.isFavorite) {
+      _popCtrl.value = 0.88;
+      _popCtrl.animateWith(
+        SpringSimulation(AziSprings.press, 0.88, 1.0, 0.0),
+      );
     }
+  }
 
-    // Smooth software fallback matching shader mood when FragmentShader is unavailable.
-    final base = isDark ? const Color(0xFF0A0A0D) : const Color(0xFFF4F3EF);
-    canvas.drawRect(Offset.zero & size, Paint()..color = base);
+  @override
+  void dispose() {
+    _popCtrl.dispose();
+    super.dispose();
+  }
 
-    final dx0 = math.sin(time * 0.4) * size.width * 0.18;
-    final dy0 = math.cos(time * 0.3) * size.height * 0.12;
-    final grad0 = RadialGradient(
-      center: Alignment(dx0 / math.max(size.width, 1), dy0 / math.max(size.height, 1) - 0.15),
-      radius: 0.9,
-      colors: <Color>[
-        c0.withValues(alpha: (isDark ? 0.38 : 0.22) * glowIntensity.clamp(0.3, 1.4)),
-        base.withValues(alpha: 0.0),
-      ],
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    final fg = widget.isFavorite
+        ? (widget.activeColor ?? const Color(0xFFFA586A))
+        : (widget.inactiveColor ?? colors.textSecondary);
+
+    return Semantics(
+      button: true,
+      toggled: widget.isFavorite,
+      label: widget.semanticsLabel ??
+          (widget.isFavorite ? 'Убрать из избранного' : 'В избранное'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.lightImpact();
+          widget.onPressed();
+        },
+        child: SizedBox(
+          width: 48,
+          height: 48,
+          child: Center(
+            child: AnimatedBuilder(
+              animation: _popCtrl,
+              builder: (context, child) {
+                return Transform.scale(
+                  scale: _popCtrl.value.clamp(0.6, 1.38),
+                  child: child,
+                );
+              },
+              child: Container(
+                width: widget.backgroundColor == null ? widget.size + 8 : 38,
+                height: widget.backgroundColor == null ? widget.size + 8 : 38,
+                decoration: widget.backgroundColor == null
+                    ? null
+                    : BoxDecoration(
+                        color: widget.backgroundColor,
+                        shape: BoxShape.circle,
+                      ),
+                alignment: Alignment.center,
+                child: AziIcon(
+                  widget.isFavorite
+                      ? AziIconKind.heartFilled
+                      : AziIconKind.heart,
+                  size: widget.size,
+                  color: fg,
+                  strokeWidth: 1.9,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..shader = grad0.createShader(Offset.zero & size),
+  }
+}
+
+/// Lightweight Canvas arc spinner (zero Material dependency).
+class AziSpinner extends StatefulWidget {
+  const AziSpinner({
+    super.key,
+    this.size = 20,
+    this.color,
+    this.strokeWidth = 2.2,
+  });
+
+  final double size;
+  final Color? color;
+  final double strokeWidth;
+
+  @override
+  State<AziSpinner> createState() => _AziSpinnerState();
+}
+
+class _AziSpinnerState extends State<AziSpinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin;
+
+  @override
+  void initState() {
+    super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.color ?? AziStudioTheme.colorsOf(context).accent;
+    return RepaintBoundary(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: RotationTransition(
+          turns: _spin,
+          child: CustomPaint(
+            painter: _SpinnerPainter(
+              color: c,
+              strokeWidth: widget.strokeWidth,
+            ),
+          ),
+        ),
+      ),
     );
-    final grad1 = RadialGradient(
-      center: Alignment(-dx0 / math.max(size.width, 1), -dy0 / math.max(size.height, 1) + 0.22),
-      radius: 0.85,
-      colors: <Color>[
-        c1.withValues(alpha: (isDark ? 0.30 : 0.16) * glowIntensity.clamp(0.3, 1.4)),
-        base.withValues(alpha: 0.0),
-      ],
+  }
+}
+
+class _SpinnerPainter extends CustomPainter {
+  const _SpinnerPainter({required this.color, required this.strokeWidth});
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final inset = rect.deflate(strokeWidth * 0.5);
+    canvas.drawArc(
+      inset,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = color.withValues(alpha: 0.18)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
     );
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..shader = grad1.createShader(Offset.zero & size),
+    canvas.drawArc(
+      inset,
+      -math.pi * 0.5,
+      math.pi * 1.15,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _StudioShaderPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _SpinnerPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+}
+
+/// Crisp pure-Flutter linear progress bar.
+class AziProgressBar extends StatelessWidget {
+  const AziProgressBar({
+    super.key,
+    required this.value,
+    this.height = 3.5,
+    this.color,
+    this.trackColor,
+    this.borderRadius = 2,
+  });
+
+  final double value;
+  final double height;
+  final Color? color;
+  final Color? trackColor;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    final clamped = value.clamp(0.0, 1.0);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            ColoredBox(color: trackColor ?? colors.hairlineStrong),
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: clamped,
+              child: ColoredBox(color: color ?? colors.accent),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tactile studio choice chip guaranteeing >= 48dp touch height.
+class AziChip extends StatelessWidget {
+  const AziChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.leading,
+    this.icon,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget? leading;
+  final AziIconKind? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    return AziSpringPress(
+      scaleDown: 0.94,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Center(
+          widthFactor: 1.0,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: AziSprings.smoothOut,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+            decoration: BoxDecoration(
+              color: selected
+                  ? colors.accent.withValues(alpha: colors.isDark ? 0.18 : 0.13)
+                  : colors.panelElevated,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? colors.accent : colors.hairline,
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (leading != null) ...<Widget>[
+                  leading!,
+                  const SizedBox(width: 7),
+                ] else if (icon != null) ...<Widget>[
+                  AziIcon(
+                    icon!,
+                    size: 15,
+                    color: selected ? colors.accent : colors.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? colors.textPrimary : colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Memory-efficient circular avatar with device-pixel cache sizing.
+class AziAvatar extends StatelessWidget {
+  const AziAvatar({
+    super.key,
+    required this.name,
+    this.bytes,
+    this.size = 44,
+    this.borderColor,
+  });
+
+  final String name;
+  final Uint8List? bytes;
+  final double size;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final px = (size * dpr).round().clamp(32, 320);
+    final trimmed = name.trim();
+    final initial = trimmed.isEmpty
+        ? 'A'
+        : String.fromCharCode(trimmed.runes.first).toUpperCase();
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: colors.panelElevated,
+        border: Border.all(
+          color: borderColor ?? colors.hairlineStrong,
+          width: 1,
+        ),
+      ),
+      child: ClipOval(
+        child: bytes != null && bytes!.isNotEmpty
+            ? Image.memory(
+                bytes!,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                cacheWidth: px,
+                cacheHeight: px,
+                errorBuilder: (_, __, ___) => _fallback(colors, initial),
+              )
+            : _fallback(colors, initial),
+      ),
+    );
+  }
+
+  Widget _fallback(AziStudioColors colors, String initial) {
+    return Center(
+      child: Text(
+        initial,
+        style: TextStyle(
+          fontFamily: 'PlusJakartaSans',
+          fontSize: size * 0.42,
+          fontWeight: FontWeight.w700,
+          color: colors.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+/// Spring-animated bottom sheet overlay for pure WidgetsApp screens.
+class AziSheetFrame extends StatefulWidget {
+  const AziSheetFrame({
+    super.key,
+    required this.child,
+    required this.onClose,
+    this.title,
+    this.subtitle,
+  });
+
+  final Widget child;
+  final VoidCallback onClose;
+  final String? title;
+  final String? subtitle;
+
+  @override
+  State<AziSheetFrame> createState() => _AziSheetFrameState();
+}
+
+class _AziSheetFrameState extends State<AziSheetFrame>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _slideCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _slideCtrl = AnimationController.unbounded(vsync: this, value: 0.0);
+    _slideCtrl.animateWith(
+      SpringSimulation(AziSprings.sheetExpand, 0.0, 1.0, 0.0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _slideCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onClose,
+          child: ColoredBox(color: colors.scrim),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: AnimatedBuilder(
+            animation: _slideCtrl,
+            builder: (context, child) {
+              final p = _slideCtrl.value.clamp(0.0, 1.08);
+              return Transform.translate(
+                offset: Offset(0, (1.0 - p) * 260),
+                child: child,
+              );
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560, maxHeight: 680),
+              child: Container(
+                width: double.infinity,
+                margin: EdgeInsets.only(bottom: bottomInset),
+                decoration: BoxDecoration(
+                  color: colors.panel,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(26)),
+                  border: Border.all(color: colors.glassBorder, width: 1),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: colors.hairlineStrong,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    if (widget.title != null) ...<Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 10, 8),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(widget.title!, style: type.titleMd),
+                                  if (widget.subtitle != null) ...<Widget>[
+                                    const SizedBox(height: 2),
+                                    Text(widget.subtitle!, style: type.caption),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            AziIconButton(
+                              icon: AziIconKind.close,
+                              semanticsLabel: 'Закрыть',
+                              onPressed: widget.onClose,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(height: 1, color: colors.hairline),
+                    ],
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          18,
+                          14,
+                          18,
+                          math.max(safeBottom, 18),
+                        ),
+                        child: widget.child,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Overlay shown whenever the 3-layer Crash Shield intercepts an error
