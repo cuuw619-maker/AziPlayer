@@ -373,7 +373,6 @@ void main() {
   test('SyncLrcLyrics.fromRawText parses enhanced LRC, SRT, WebVTT, and JSON', () {
     final lrc = SyncLrcLyrics.fromRawText(
       '[00:01.00]<00:01.00>hel<00:01.30>lo <00:01.60>world',
-      sourceTrack: 'Demo',
     );
     expect(lrc.ok, isTrue);
     expect(lrc.lines.length, 1);
@@ -434,8 +433,8 @@ void main() {
       },
     });
 
-    expect(state.playbackSpeed, closeTo(1.25, 0.001));
-    expect(state.playbackPitch, closeTo(0.9, 0.001));
+    expect(state.playback.playbackSpeed, closeTo(1.25, 0.001));
+    expect(state.playback.playbackPitch, closeTo(0.9, 0.001));
     expect(state.eqEnabled, isTrue);
     expect(state.eqPresetId, 'bass_boost');
     expect(state.eqBandsDb, [4.0, 2.5, 0.0, 1.0, 2.0]);
