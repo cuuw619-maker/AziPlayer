@@ -581,9 +581,11 @@ class SyncLrcLyrics {
       if (inlineSyllables.isNotEmpty) {
         sawSyllables = true;
         final sb = StringBuffer();
+        var prevEndedWithSpace = false;
         for (int i = 0; i < inlineSyllables.length; i++) {
           final cur = inlineSyllables[i];
-          final startMs = _toMs(cur.group(1), cur.group(2), cur.group(3)) + offsetMs;
+          final startMs =
+              _toMs(cur.group(1), cur.group(2), cur.group(3)) + offsetMs;
           final nextStart = i + 1 < inlineSyllables.length
               ? _toMs(
                     inlineSyllables[i + 1].group(1),
@@ -592,22 +594,47 @@ class SyncLrcLyrics {
                   ) +
                   offsetMs
               : startMs + 600;
-          final sliceEnd =
-              i + 1 < inlineSyllables.length ? inlineSyllables[i + 1].start : body.length;
+          final sliceEnd = i + 1 < inlineSyllables.length
+              ? inlineSyllables[i + 1].start
+              : body.length;
           final rawToken = body.substring(cur.end, sliceEnd);
-          final spaceBefore = i > 0 && rawToken.startsWith(RegExp(r'\s'));
-          final tokenText = rawToken.trim();
-          if (tokenText.isEmpty) continue;
-          if (spaceBefore && sb.isNotEmpty) sb.write(' ');
-          sb.write(tokenText);
-          lineWords.add(
-            LyricWord(
-              text: tokenText,
-              startMs: startMs < 0 ? 0 : startMs,
-              endMs: nextStart <= startMs ? startMs + 350 : nextStart,
-              spaceBefore: i == 0 ? false : spaceBefore,
-            ),
-          );
+          final startsWithSpace =
+              rawToken.isNotEmpty && RegExp(r'^\s').hasMatch(rawToken);
+          final endsWithSpace =
+              rawToken.isNotEmpty && RegExp(r'\s$').hasMatch(rawToken);
+          final segSpaceBefore =
+              lineWords.isNotEmpty && (prevEndedWithSpace || startsWithSpace);
+          final trimmed = rawToken.trim();
+          if (trimmed.isEmpty) {
+            prevEndedWithSpace =
+                prevEndedWithSpace || startsWithSpace || endsWithSpace;
+            continue;
+          }
+          prevEndedWithSpace = endsWithSpace;
+
+          final subTokens = trimmed.split(RegExp(r'\s+'));
+          final safeStart = startMs < 0 ? 0 : startMs;
+          final safeEnd = nextStart <= safeStart ? safeStart + 350 : nextStart;
+          final totalSpan = (safeEnd - safeStart).clamp(subTokens.length * 55, 1 << 30);
+          final step = totalSpan ~/ subTokens.length;
+          for (int w = 0; w < subTokens.length; w++) {
+            final wordText = subTokens[w];
+            final spaceBefore = w == 0 ? segSpaceBefore : true;
+            if (spaceBefore && sb.isNotEmpty) sb.write(' ');
+            sb.write(wordText);
+            final ws = safeStart + w * step;
+            final we = w + 1 == subTokens.length
+                ? (safeEnd > ws ? safeEnd : ws + 55)
+                : (ws + step);
+            lineWords.add(
+              LyricWord(
+                text: wordText,
+                startMs: ws,
+                endMs: we <= ws ? ws + 55 : we,
+                spaceBefore: spaceBefore,
+              ),
+            );
+          }
         }
         plainText = sb.toString().trim();
       }
