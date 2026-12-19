@@ -5,6 +5,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.log10
 
 data class AziEqPreset(
     val id: String,
@@ -98,6 +99,21 @@ class AziAudioEffectsManager(context: Context) {
         }
     }
 
+    private fun interpolateGainDb(centerFreqHz: Double): Double {
+        val logF = log10(centerFreqHz.coerceIn(CANONICAL_CENTERS_HZ.first(), CANONICAL_CENTERS_HZ.last()))
+        if (logF <= LOG_CENTERS.first()) return eqBandsDb.first()
+        if (logF >= LOG_CENTERS.last()) return eqBandsDb.last()
+        for (i in 0 until LOG_CENTERS.lastIndex) {
+            val l0 = LOG_CENTERS[i]
+            val l1 = LOG_CENTERS[i + 1]
+            if (logF in l0..l1) {
+                val t = if (l1 > l0) (logF - l0) / (l1 - l0) else 0.0
+                return eqBandsDb[i] + (eqBandsDb[i + 1] - eqBandsDb[i]) * t
+            }
+        }
+        return 0.0
+    }
+
     private fun applyBandsToHardware() {
         val eq = equalizer ?: return
         runCatching {
@@ -107,9 +123,19 @@ class AziAudioEffectsManager(context: Context) {
             val minMb = range[0].toInt()
             val maxMb = range[1].toInt()
             for (b in 0 until numBands) {
-                val mappedIdx = ((b.toFloat() / numBands) * eqBandsDb.size).toInt()
-                    .coerceIn(0, eqBandsDb.lastIndex)
-                val targetMb = (eqBandsDb[mappedIdx] * 100.0).toInt().coerceIn(minMb, maxMb)
+                val gainDb = if (!eqEnabled) {
+                    0.0
+                } else {
+                    val centerMhz = runCatching { eq.getCenterFreq(b.toShort()) }.getOrDefault(0)
+                    if (centerMhz > 0) {
+                        interpolateGainDb(centerMhz / 1000.0)
+                    } else {
+                        val mappedIdx = ((b.toFloat() / numBands) * eqBandsDb.size).toInt()
+                            .coerceIn(0, eqBandsDb.lastIndex)
+                        eqBandsDb[mappedIdx]
+                    }
+                }
+                val targetMb = (gainDb * 100.0).toInt().coerceIn(minMb, maxMb)
                 eq.setBandLevel(b.toShort(), targetMb.toShort())
             }
         }
@@ -117,7 +143,7 @@ class AziAudioEffectsManager(context: Context) {
             runCatching {
                 bb.enabled = eqEnabled && bassBoostStrength > 0
                 if (bb.strengthSupported) {
-                    bb.setStrength(bassBoostStrength.coerceIn(0, 1000).toShort())
+                    bb.setStrength(if (eqEnabled) bassBoostStrength.coerceIn(0, 1000).toShort() else 0)
                 }
             }
         }
@@ -135,7 +161,7 @@ class AziAudioEffectsManager(context: Context) {
         eqPresetId = preset.id
         eqBandsDb = preset.bandsDb
         bassBoostStrength = preset.bassBoost
-        eqEnabled = preset.id != "flat" || preset.bassBoost > 0 || eqEnabled
+        eqEnabled = preset.id != "flat" || preset.bassBoost > 0
         persistEq()
         attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
         applyBandsToHardware()
@@ -146,7 +172,11 @@ class AziAudioEffectsManager(context: Context) {
         val mutable = eqBandsDb.toMutableList()
         mutable[bandIndex] = gainDb.coerceIn(-12.0, 12.0)
         eqBandsDb = mutable
-        eqPresetId = "custom"
+        val matched = PRESETS.firstOrNull { preset ->
+            preset.bassBoost == bassBoostStrength &&
+                preset.bandsDb.indices.all { kotlin.math.abs(preset.bandsDb[it] - mutable[it]) < 0.05 }
+        }
+        eqPresetId = matched?.id ?: "custom"
         eqEnabled = true
         persistEq()
         attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
@@ -155,7 +185,12 @@ class AziAudioEffectsManager(context: Context) {
 
     fun setBassBoost(strength: Int) {
         bassBoostStrength = strength.coerceIn(0, 1000)
-        if (bassBoostStrength > 0) eqEnabled = true
+        val matched = PRESETS.firstOrNull { preset ->
+            preset.bassBoost == bassBoostStrength &&
+                preset.bandsDb.indices.all { kotlin.math.abs(preset.bandsDb[it] - eqBandsDb[it]) < 0.05 }
+        }
+        eqPresetId = matched?.id ?: "custom"
+        eqEnabled = bassBoostStrength > 0 || eqBandsDb.any { kotlin.math.abs(it) > 0.05 }
         persistEq()
         attachSessionIfNeeded(AziPlaybackService.currentAudioSessionId)
         applyBandsToHardware()
@@ -237,13 +272,20 @@ class AziAudioEffectsManager(context: Context) {
         private const val KEY_SHADER_MODE = "shader_mode"
         private const val KEY_TRACK_STATS = "track_stats_json"
 
+        private val CANONICAL_CENTERS_HZ = doubleArrayOf(60.0, 230.0, 910.0, 3600.0, 14000.0)
+        private val LOG_CENTERS = DoubleArray(CANONICAL_CENTERS_HZ.size) { i ->
+            log10(CANONICAL_CENTERS_HZ[i])
+        }
+
         val PRESETS = listOf(
             AziEqPreset("flat", "Ровный", listOf(0.0, 0.0, 0.0, 0.0, 0.0), 0),
-            AziEqPreset("bass", "Бас", listOf(5.5, 3.0, 0.0, -0.5, 0.5), 650),
-            AziEqPreset("vocal", "Вокал", listOf(-1.5, 1.0, 4.0, 3.0, 0.5), 120),
-            AziEqPreset("electronic", "Электро", listOf(4.5, 2.0, -1.0, 2.5, 4.0), 480),
-            AziEqPreset("acoustic", "Акустика", listOf(2.0, 1.5, 1.0, 2.5, 3.0), 180),
-            AziEqPreset("rock", "Рок", listOf(4.0, 1.5, -1.0, 2.5, 3.5), 350)
+            AziEqPreset("bass", "Бас", listOf(6.0, 3.5, 0.0, -0.5, 0.5), 650),
+            AziEqPreset("vocal", "Вокал", listOf(-1.5, 1.0, 4.5, 3.0, 0.5), 100),
+            AziEqPreset("electronic", "Электро", listOf(5.0, 2.0, -1.5, 2.5, 4.5), 500),
+            AziEqPreset("rock", "Рок", listOf(4.5, 1.5, -1.0, 2.5, 4.0), 320),
+            AziEqPreset("acoustic", "Акустика", listOf(2.0, 1.5, 1.0, 2.5, 3.5), 160),
+            AziEqPreset("pop", "Поп", listOf(1.5, 3.0, 2.0, 1.5, 3.5), 220),
+            AziEqPreset("night", "Ночь", listOf(3.5, 1.5, -0.5, -1.5, -2.5), 280)
         )
     }
 }

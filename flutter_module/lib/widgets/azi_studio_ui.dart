@@ -507,9 +507,9 @@ class AziToggle extends StatelessWidget {
   }
 }
 
-/// Horizontal scrollable segmented tab rail with sliding spring active pill.
-/// Eliminates clipping on admin moderation tabs (`Доступ 3+`, `Никнеймы`, `Медиа`, `Эмодзи`, `Жалобы`).
-class AziSegmentedRail extends StatelessWidget {
+/// Horizontal scrollable segmented tab rail with sliding elastic spring capsule,
+/// velocity-coupled stretch, lively bouncing overscroll, and auto-centering.
+class AziSegmentedRail extends StatefulWidget {
   const AziSegmentedRail({
     super.key,
     required this.labels,
@@ -524,102 +524,329 @@ class AziSegmentedRail extends StatelessWidget {
   final List<int>? badges;
 
   @override
+  State<AziSegmentedRail> createState() => _AziSegmentedRailState();
+}
+
+class _AziSegmentedRailState extends State<AziSegmentedRail>
+    with SingleTickerProviderStateMixin {
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _rowKey = GlobalKey();
+  List<GlobalKey> _itemKeys = <GlobalKey>[];
+  List<Rect> _itemRects = <Rect>[];
+  late final AnimationController _pillCtrl;
+  double _scrollVelocitySkew = 0.0;
+  double _lastScrollOffset = 0.0;
+  int _lastScrollTimeUs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncKeys();
+    _pillCtrl = AnimationController.unbounded(
+      vsync: this,
+      value: widget.selectedIndex.toDouble(),
+    );
+    _scrollCtrl.addListener(_onScrollChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureItems());
+  }
+
+  void _syncKeys() {
+    if (_itemKeys.length != widget.labels.length) {
+      _itemKeys = List<GlobalKey>.generate(
+        widget.labels.length,
+        (_) => GlobalKey(),
+      );
+      _itemRects = List<Rect>.filled(widget.labels.length, Rect.zero);
+    }
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollCtrl.hasClients) return;
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    final pos = _scrollCtrl.offset;
+    if (_lastScrollTimeUs > 0) {
+      final dtSec = ((nowUs - _lastScrollTimeUs) / 1e6).clamp(0.004, 0.2);
+      final rawVel = (pos - _lastScrollOffset) / dtSec;
+      final targetSkew = (rawVel / 2200.0).clamp(-0.08, 0.08);
+      if ((targetSkew - _scrollVelocitySkew).abs() > 0.004) {
+        setState(() => _scrollVelocitySkew = targetSkew);
+      }
+    }
+    _lastScrollOffset = pos;
+    _lastScrollTimeUs = nowUs;
+  }
+
+  void _measureItems() {
+    if (!mounted) return;
+    final rowBox = _rowKey.currentContext?.findRenderObject() as RenderBox?;
+    if (rowBox == null || !rowBox.hasSize) return;
+    final next = <Rect>[];
+    var changed = false;
+    for (int i = 0; i < _itemKeys.length; i++) {
+      final box = _itemKeys[i].currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) {
+        next.add(i < _itemRects.length ? _itemRects[i] : Rect.zero);
+        continue;
+      }
+      final topLeft = box.localToGlobal(Offset.zero, ancestor: rowBox);
+      final rect = topLeft & box.size;
+      next.add(rect);
+      if (i >= _itemRects.length || _itemRects[i] != rect) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      setState(() => _itemRects = next);
+    }
+  }
+
+  void _scrollToSelected(int idx) {
+    if (!_scrollCtrl.hasClients || idx < 0 || idx >= _itemRects.length) return;
+    final rect = _itemRects[idx];
+    if (rect.isEmpty) return;
+    final viewport = _scrollCtrl.position.viewportDimension;
+    final target = (rect.center.dx - viewport * 0.5)
+        .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    _scrollCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutBack,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant AziSegmentedRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final countChanged = oldWidget.labels.length != widget.labels.length;
+    if (countChanged) {
+      _syncKeys();
+    }
+    if (oldWidget.selectedIndex != widget.selectedIndex || countChanged) {
+      final maxIdx = math.max(widget.labels.length - 1, 0);
+      final target = widget.selectedIndex.clamp(0, maxIdx).toDouble();
+      _pillCtrl.animateWith(
+        SpringSimulation(
+          AziSprings.railPill,
+          _pillCtrl.value,
+          target,
+          _pillCtrl.velocity.clamp(-6.0, 6.0),
+        ),
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _measureItems();
+        _scrollToSelected(widget.selectedIndex);
+      });
+    } else if (oldWidget.badges != widget.badges) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureItems());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScrollChanged);
+    _scrollCtrl.dispose();
+    _pillCtrl.dispose();
+    super.dispose();
+  }
+
+  Rect _interpolatedRect(double t) {
+    if (_itemRects.isEmpty) return Rect.zero;
+    final last = _itemRects.length - 1;
+    final clamped = t.clamp(0.0, last.toDouble());
+    final lo = clamped.floor().clamp(0, last);
+    final hi = clamped.ceil().clamp(0, last);
+    final r0 = _itemRects[lo];
+    final r1 = _itemRects[hi];
+    if (r0.isEmpty && r1.isEmpty) return Rect.zero;
+    if (lo == hi) return r0;
+    final frac = clamped - lo;
+    return Rect.lerp(r0, r1, frac) ?? r0;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
-        children: List<Widget>.generate(labels.length, (i) {
-          final active = i == selectedIndex;
-          final badgeCount =
-              (badges != null && i < badges!.length) ? badges![i] : 0;
-          return Padding(
-            padding: EdgeInsets.only(right: i == labels.length - 1 ? 0 : 6),
-            child: AziSpringPress(
-              scaleDown: 0.94,
-              onTap: () => onSelected(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: AziSprings.smoothOut,
-                constraints: const BoxConstraints(minHeight: 48),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: active
-                      ? colors.accent.withValues(alpha: colors.isDark ? 0.16 : 0.12)
-                      : colors.panelSubtle.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(
-                    color: active
-                        ? colors.accent.withValues(alpha: 0.45)
-                        : colors.hairline,
-                    width: 1,
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          labels[i],
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight:
-                                active ? FontWeight.w600 : FontWeight.w500,
-                            color: active
-                                ? colors.textPrimary
-                                : colors.textSecondary,
-                          ),
+    final count = widget.labels.length;
+    return NotificationListener<ScrollEndNotification>(
+      onNotification: (_) {
+        if (_scrollVelocitySkew.abs() > 0.001) {
+          setState(() => _scrollVelocitySkew = 0.0);
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        controller: _scrollCtrl,
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            // Elastic spring-driven sliding background capsule
+            AnimatedBuilder(
+              animation: _pillCtrl,
+              builder: (context, _) {
+                final rect = _interpolatedRect(_pillCtrl.value);
+                if (rect.isEmpty) return const SizedBox.shrink();
+                final vel = _pillCtrl.velocity.abs();
+                final stretchX = 1.0 + (vel * 0.042).clamp(0.0, 0.22);
+                final squashY = 1.0 - (vel * 0.016).clamp(0.0, 0.08);
+                final overLeft = _pillCtrl.value < 0
+                    ? (-_pillCtrl.value * 14.0).clamp(0.0, 14.0)
+                    : 0.0;
+                final overRight = _pillCtrl.value > count - 1
+                    ? ((_pillCtrl.value - (count - 1)) * 14.0).clamp(0.0, 14.0)
+                    : 0.0;
+                final dx = overRight - overLeft;
+                return Positioned(
+                  left: rect.left + dx,
+                  top: rect.top,
+                  width: rect.width,
+                  height: rect.height,
+                  child: Transform.scale(
+                    scaleX: stretchX,
+                    scaleY: squashY,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: colors.accent.withValues(
+                          alpha: colors.isDark ? 0.18 : 0.13,
                         ),
-                        if (badgeCount > 0) ...<Widget>[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: colors.accent.withValues(
+                            alpha: colors.isDark ? 0.50 : 0.36,
+                          ),
+                          width: 1,
+                        ),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: colors.accent.withValues(
+                              alpha: (0.10 + (vel * 0.04).clamp(0.0, 0.18))
+                                  .clamp(0.0, 0.28),
                             ),
-                            decoration: BoxDecoration(
-                              color: colors.accent.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              badgeCount > 99 ? '99+' : '$badgeCount',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: colors.accent,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
+                            blurRadius: 14,
+                            spreadRadius: -4,
                           ),
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutBack,
-                      height: 2,
-                      width: active ? 22 : 0,
-                      decoration: BoxDecoration(
-                        color: colors.accent,
-                        borderRadius: BorderRadius.circular(1),
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
-          );
-        }),
+            Row(
+              key: _rowKey,
+              children: List<Widget>.generate(count, (i) {
+                final active = i == widget.selectedIndex;
+                final badgeCount = (widget.badges != null &&
+                        i < widget.badges!.length)
+                    ? widget.badges![i]
+                    : 0;
+                return Padding(
+                  padding: EdgeInsets.only(right: i == count - 1 ? 0 : 6),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    transform: Matrix4.skewX(_scrollVelocitySkew),
+                    transformAlignment: Alignment.center,
+                    child: AziSpringPress(
+                      scaleDown: 0.92,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onSelected(i);
+                      },
+                      child: Container(
+                        key: _itemKeys[i],
+                        constraints: const BoxConstraints(minHeight: 48),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0x00000000)
+                              : colors.panelSubtle.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: active
+                                ? const Color(0x00000000)
+                                : colors.hairline,
+                            width: 1,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 200),
+                                  curve: Curves.easeOutCubic,
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 13,
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: active
+                                        ? colors.textPrimary
+                                        : colors.textSecondary,
+                                  ),
+                                  child: Text(widget.labels[i], maxLines: 1),
+                                ),
+                                if (badgeCount > 0) ...<Widget>[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          colors.accent.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      badgeCount > 99 ? '99+' : '$badgeCount',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.accent,
+                                        fontFeatures: const <FontFeature>[
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutBack,
+                              height: 2,
+                              width: active ? 22 : 0,
+                              decoration: BoxDecoration(
+                                color: colors.accent,
+                                borderRadius: BorderRadius.circular(1),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -640,7 +867,7 @@ class AziDockTabItem {
 }
 
 /// Floating frosted-surface 4-tab dock bar with a physically draggable spring
-/// capsule indicator. Grab and drag the active pill across tabs or tap any tab.
+/// capsule indicator, elastic velocity stretch, and lively overshoot bounce.
 class AziDockNav extends StatefulWidget {
   const AziDockNav({
     super.key,
@@ -662,6 +889,7 @@ class _AziDockNavState extends State<AziDockNav>
   late final AnimationController _pillCtrl;
   bool _isDragging = false;
   int _lastHoveredIndex = 0;
+  double _dragVelocityNorm = 0.0;
 
   @override
   void initState() {
@@ -683,7 +911,7 @@ class _AziDockNavState extends State<AziDockNav>
           AziSprings.dockPill,
           _pillCtrl.value,
           widget.selectedIndex.toDouble(),
-          0.0,
+          _pillCtrl.velocity.clamp(-5.0, 5.0),
         ),
       );
     }
@@ -698,17 +926,18 @@ class _AziDockNavState extends State<AziDockNav>
   double _rubberBand(double raw, double minV, double maxV) {
     if (raw < minV) {
       final over = minV - raw;
-      return minV - (over / (1.0 + over * 3.2)) * 0.24;
+      return minV - (over / (1.0 + over * 2.6)) * 0.28;
     }
     if (raw > maxV) {
       final over = raw - maxV;
-      return maxV + (over / (1.0 + over * 3.2)) * 0.24;
+      return maxV + (over / (1.0 + over * 2.6)) * 0.28;
     }
     return raw;
   }
 
   void _onDragStart(DragStartDetails details, double tabW, int count) {
     _pillCtrl.stop();
+    _dragVelocityNorm = 0.0;
     _lastHoveredIndex = _pillCtrl.value.round().clamp(0, count - 1);
     setState(() => _isDragging = true);
     HapticFeedback.selectionClick();
@@ -722,6 +951,9 @@ class _AziDockNavState extends State<AziDockNav>
     if (tabW <= 0) return;
     final rawIdx = (details.localPosition.dx / tabW) - 0.5;
     final banded = _rubberBand(rawIdx, 0.0, (count - 1).toDouble());
+    _dragVelocityNorm =
+        (_dragVelocityNorm * 0.45 + (details.delta.dx / tabW) * 18.0)
+            .clamp(-8.0, 8.0);
     _pillCtrl.value = banded;
     final hovered = rawIdx.round().clamp(0, count - 1);
     if (hovered != _lastHoveredIndex) {
@@ -732,7 +964,8 @@ class _AziDockNavState extends State<AziDockNav>
 
   void _onDragEnd(DragEndDetails details, double tabW, int count) {
     final vel = tabW > 0 ? details.velocity.pixelsPerSecond.dx / tabW : 0.0;
-    final projected = (_pillCtrl.value + vel * 0.14).round().clamp(0, count - 1);
+    final projected = (_pillCtrl.value + vel * 0.16).round().clamp(0, count - 1);
+    _dragVelocityNorm = 0.0;
     setState(() => _isDragging = false);
     _lastHoveredIndex = projected;
     _pillCtrl.animateWith(
@@ -740,7 +973,7 @@ class _AziDockNavState extends State<AziDockNav>
         AziSprings.dockPill,
         _pillCtrl.value,
         projected.toDouble(),
-        vel.clamp(-4.0, 4.0),
+        vel.clamp(-5.5, 5.5),
       ),
     );
     if (projected != widget.selectedIndex) {
@@ -787,6 +1020,7 @@ class _AziDockNavState extends State<AziDockNav>
                 onHorizontalDragUpdate: (d) => _onDragUpdate(d, tabW, count),
                 onHorizontalDragEnd: (d) => _onDragEnd(d, tabW, count),
                 onHorizontalDragCancel: () {
+                  _dragVelocityNorm = 0.0;
                   setState(() => _isDragging = false);
                   _pillCtrl.animateWith(
                     SpringSimulation(
@@ -798,39 +1032,59 @@ class _AziDockNavState extends State<AziDockNav>
                   );
                 },
                 child: Stack(
+                  clipBehavior: Clip.none,
                   children: <Widget>[
                     AnimatedBuilder(
                       animation: _pillCtrl,
                       builder: (context, _) {
                         final clamped = _pillCtrl.value.clamp(
-                          -0.16,
-                          count - 0.84,
+                          -0.22,
+                          count - 0.78,
                         );
-                        final stretch = _isDragging ? 1.06 : 1.0;
+                        final speed = _isDragging
+                            ? _dragVelocityNorm.abs()
+                            : _pillCtrl.velocity.abs();
+                        // Elastic capsule stretch coupled directly to velocity & drag
+                        final stretchX = 1.0 +
+                            (_isDragging ? 0.08 : 0.0) +
+                            (speed * 0.048).clamp(0.0, 0.24);
+                        final scaleY = 1.0 +
+                            (_isDragging ? 0.03 : 0.0) -
+                            (speed * 0.018).clamp(0.0, 0.08);
                         return Positioned(
                           left: clamped * tabW,
                           top: 0,
                           bottom: 0,
                           width: tabW,
                           child: Transform.scale(
-                            scaleX: stretch,
-                            scaleY: _isDragging ? 1.04 : 1.0,
+                            scaleX: stretchX,
+                            scaleY: scaleY,
                             child: Container(
                               decoration: BoxDecoration(
                                 color: colors.accent.withValues(
                                   alpha: _isDragging
                                       ? (colors.isDark ? 0.22 : 0.16)
-                                      : (colors.isDark ? 0.14 : 0.10),
+                                      : (colors.isDark ? 0.15 : 0.11),
                                 ),
                                 borderRadius: BorderRadius.circular(18),
                                 border: Border.all(
                                   color: colors.accent.withValues(
                                     alpha: _isDragging
-                                        ? (colors.isDark ? 0.42 : 0.30)
-                                        : (colors.isDark ? 0.24 : 0.18),
+                                        ? (colors.isDark ? 0.48 : 0.34)
+                                        : (colors.isDark ? 0.28 : 0.20),
                                   ),
                                   width: 1,
                                 ),
+                                boxShadow: <BoxShadow>[
+                                  BoxShadow(
+                                    color: colors.accent.withValues(
+                                      alpha: (_isDragging ? 0.22 : 0.10) +
+                                          (speed * 0.03).clamp(0.0, 0.16),
+                                    ),
+                                    blurRadius: 16,
+                                    spreadRadius: -4,
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -852,8 +1106,11 @@ class _AziDockNavState extends State<AziDockNav>
                             selected: active,
                             label: item.label,
                             child: AziSpringPress(
-                              scaleDown: 0.90,
-                              onTap: () => widget.onSelected(i),
+                              scaleDown: 0.88,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                widget.onSelected(i);
+                              },
                               child: SizedBox(
                                 height: 56,
                                 child: Column(
@@ -862,22 +1119,32 @@ class _AziDockNavState extends State<AziDockNav>
                                     Stack(
                                       clipBehavior: Clip.none,
                                       children: <Widget>[
-                                        AnimatedScale(
-                                          scale: active ? 1.10 : 1.0,
+                                        AnimatedSlide(
+                                          offset: Offset(
+                                            0,
+                                            active ? -0.08 : 0.0,
+                                          ),
                                           duration:
-                                              const Duration(milliseconds: 240),
+                                              const Duration(milliseconds: 260),
                                           curve: Curves.easeOutBack,
-                                          child: AziAnimatedIcon(
-                                            shownIcon,
-                                            size: 21,
-                                            motion: isGear
-                                                ? AziIconMotion.spin
-                                                : AziIconMotion.bounce,
-                                            triggerKey: active ? 1 : 0,
-                                            color: active
-                                                ? colors.accent
-                                                : colors.textMuted,
-                                            strokeWidth: active ? 2.0 : 1.7,
+                                          child: AnimatedScale(
+                                            scale: active ? 1.14 : 1.0,
+                                            duration: const Duration(
+                                              milliseconds: 260,
+                                            ),
+                                            curve: Curves.easeOutBack,
+                                            child: AziAnimatedIcon(
+                                              shownIcon,
+                                              size: 21,
+                                              motion: isGear
+                                                  ? AziIconMotion.spin
+                                                  : AziIconMotion.bounce,
+                                              triggerKey: active ? 1 : 0,
+                                              color: active
+                                                  ? colors.accent
+                                                  : colors.textMuted,
+                                              strokeWidth: active ? 2.0 : 1.7,
+                                            ),
                                           ),
                                         ),
                                         if (item.badgeCount > 0)
@@ -917,20 +1184,25 @@ class _AziDockNavState extends State<AziDockNav>
                                       ],
                                     ),
                                     const SizedBox(height: 3),
-                                    Text(
-                                      item.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    AnimatedDefaultTextStyle(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutCubic,
                                       style: TextStyle(
                                         fontFamily: 'Inter',
                                         fontSize: 10.5,
                                         fontWeight: active
                                             ? FontWeight.w600
                                             : FontWeight.w500,
-                                        letterSpacing: 0.08,
+                                        letterSpacing: active ? 0.14 : 0.06,
                                         color: active
                                             ? colors.textPrimary
                                             : colors.textMuted,
+                                      ),
+                                      child: Text(
+                                        item.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                   ],

@@ -156,8 +156,14 @@ class AziSprings {
 
   static const SpringDescription dockPill = SpringDescription(
     mass: 0.72,
-    stiffness: 440.0,
-    damping: 30.0,
+    stiffness: 420.0,
+    damping: 20.5,
+  );
+
+  static const SpringDescription railPill = SpringDescription(
+    mass: 0.74,
+    stiffness: 390.0,
+    damping: 20.0,
   );
 
   static const SpringDescription tabSlide = SpringDescription(

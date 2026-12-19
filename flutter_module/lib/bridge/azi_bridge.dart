@@ -124,32 +124,44 @@ class AziEqPresetInfo {
     AziEqPresetInfo(
       id: 'bass',
       label: 'Бас',
-      bandsDb: <double>[5.5, 3.0, 0.0, -0.5, 0.5],
+      bandsDb: <double>[6.0, 3.5, 0.0, -0.5, 0.5],
       bassBoost: 650,
     ),
     AziEqPresetInfo(
       id: 'vocal',
       label: 'Вокал',
-      bandsDb: <double>[-1.5, 1.0, 4.0, 3.0, 0.5],
-      bassBoost: 120,
+      bandsDb: <double>[-1.5, 1.0, 4.5, 3.0, 0.5],
+      bassBoost: 100,
     ),
     AziEqPresetInfo(
       id: 'electronic',
       label: 'Электро',
-      bandsDb: <double>[4.5, 2.0, -1.0, 2.5, 4.0],
-      bassBoost: 480,
-    ),
-    AziEqPresetInfo(
-      id: 'acoustic',
-      label: 'Акустика',
-      bandsDb: <double>[2.0, 1.5, 1.0, 2.5, 3.0],
-      bassBoost: 180,
+      bandsDb: <double>[5.0, 2.0, -1.5, 2.5, 4.5],
+      bassBoost: 500,
     ),
     AziEqPresetInfo(
       id: 'rock',
       label: 'Рок',
-      bandsDb: <double>[4.0, 1.5, -1.0, 2.5, 3.5],
-      bassBoost: 350,
+      bandsDb: <double>[4.5, 1.5, -1.0, 2.5, 4.0],
+      bassBoost: 320,
+    ),
+    AziEqPresetInfo(
+      id: 'acoustic',
+      label: 'Акустика',
+      bandsDb: <double>[2.0, 1.5, 1.0, 2.5, 3.5],
+      bassBoost: 160,
+    ),
+    AziEqPresetInfo(
+      id: 'pop',
+      label: 'Поп',
+      bandsDb: <double>[1.5, 3.0, 2.0, 1.5, 3.5],
+      bassBoost: 220,
+    ),
+    AziEqPresetInfo(
+      id: 'night',
+      label: 'Ночь',
+      bandsDb: <double>[3.5, 1.5, -0.5, -1.5, -2.5],
+      bassBoost: 280,
     ),
   ];
 }
@@ -521,27 +533,22 @@ class SyncLrcLyrics {
       );
     }
 
-    // 1. JSON word-level or line-level payload
-    if (clean.startsWith('{') || clean.startsWith('[')) {
-      try {
-        final decoded = jsonDecode(clean);
-        final rawList = decoded is Map<String, dynamic>
-            ? (decoded['lines'] as List<dynamic>? ?? const [])
-            : (decoded is List<dynamic> ? decoded : const []);
-        final lines = rawList
-            .whereType<Map<String, dynamic>>()
-            .map(LyricLine.fromJson)
-            .where((l) => l.text.trim().isNotEmpty)
-            .toList(growable: false);
-        if (lines.isNotEmpty) {
-          final hasWords = lines.any((l) => l.words.isNotEmpty);
-          return SyncLrcLyrics(
-            ok: true,
-            mode: hasWords ? 'karaoke' : 'synced',
-            lines: lines,
-          );
-        }
-      } catch (_) {}
+    // 1. JSON word-level, line-level, synced-string, or plain-string payload
+    if (clean.startsWith('{') || clean.startsWith('[') || clean.startsWith('"')) {
+      final parsedJson = _tryParseJsonPayload(
+        clean,
+        trackDurationMs: trackDurationMs,
+      );
+      if (parsedJson != null) {
+        return parsedJson;
+      }
+      final recovered = _recoverMalformedJsonText(clean);
+      if (recovered != null && recovered.trim().isNotEmpty) {
+        return SyncLrcLyrics.fromRawText(
+          recovered,
+          trackDurationMs: trackDurationMs,
+        );
+      }
     }
 
     // 2. SRT / WebVTT cue blocks
@@ -708,6 +715,208 @@ class SyncLrcLyrics {
           )
           .toList(growable: false),
     );
+  }
+
+  static String _unescapeLiteralNewlines(String input) {
+    return input
+        .replaceAll(r'\r\n', '\n')
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\r', '\n')
+        .replaceAll(r'\t', ' ')
+        .replaceAll(r'\"', '"')
+        .replaceAll(r'\\', r'\');
+  }
+
+  static SyncLrcLyrics? _tryParseJsonPayload(
+    String raw, {
+    required int trackDurationMs,
+    int depth = 0,
+  }) {
+    if (depth > 3) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return _tryParseJsonValue(
+        decoded,
+        trackDurationMs: trackDurationMs,
+        depth: depth,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static SyncLrcLyrics? _tryParseJsonValue(
+    dynamic decoded, {
+    required int trackDurationMs,
+    int depth = 0,
+  }) {
+    if (depth > 3) return null;
+    if (decoded is String) {
+      final unescaped = _unescapeLiteralNewlines(decoded).trim();
+      if (unescaped.isEmpty) return null;
+      if (unescaped.startsWith('{') ||
+          unescaped.startsWith('[') ||
+          unescaped.startsWith('"')) {
+        return _tryParseJsonPayload(
+          unescaped,
+          trackDurationMs: trackDurationMs,
+          depth: depth + 1,
+        );
+      }
+      return SyncLrcLyrics.fromRawText(
+        unescaped,
+        trackDurationMs: trackDurationMs,
+      );
+    }
+
+    if (decoded is Map<String, dynamic>) {
+      // Prefer synced string fields first when present.
+      for (final key in const <String>['syncedLyrics', 'synced', 'lrc']) {
+        final v = decoded[key];
+        if (v is String && v.trim().isNotEmpty) {
+          final parsed = SyncLrcLyrics.fromRawText(
+            _unescapeLiteralNewlines(v),
+            trackDurationMs: trackDurationMs,
+          );
+          if (parsed.lines.isNotEmpty) return parsed;
+        }
+      }
+
+      // Structured line/word arrays (`lines`, `lyrics`, `items`).
+      for (final key in const <String>['lines', 'lyrics', 'items']) {
+        final rawList = decoded[key];
+        if (rawList is List<dynamic>) {
+          final lines = rawList
+              .whereType<Map<String, dynamic>>()
+              .map(LyricLine.fromJson)
+              .where((l) => l.text.trim().isNotEmpty)
+              .toList(growable: false);
+          if (lines.isNotEmpty) {
+            final hasWords = lines.any((l) => l.words.isNotEmpty);
+            return SyncLrcLyrics(
+              ok: true,
+              mode: hasWords ? 'karaoke' : 'synced',
+              lines: lines,
+            );
+          }
+        }
+      }
+
+      // Plain / generic string fields (`plainLyrics`, `plain`, `lyrics`, `text`, `content`).
+      for (final key in const <String>[
+        'plainLyrics',
+        'plain',
+        'lyrics',
+        'text',
+        'content',
+      ]) {
+        final v = decoded[key];
+        if (v is String && v.trim().isNotEmpty) {
+          final parsed = SyncLrcLyrics.fromRawText(
+            _unescapeLiteralNewlines(v),
+            trackDurationMs: trackDurationMs,
+          );
+          if (parsed.lines.isNotEmpty) return parsed;
+        }
+      }
+
+      // Nested envelope objects (`data`, `result`, `payload`).
+      for (final key in const <String>['data', 'result', 'payload']) {
+        if (decoded.containsKey(key) && decoded[key] != null) {
+          final nested = _tryParseJsonValue(
+            decoded[key],
+            trackDurationMs: trackDurationMs,
+            depth: depth + 1,
+          );
+          if (nested != null && nested.lines.isNotEmpty) return nested;
+        }
+      }
+      return null;
+    }
+
+    if (decoded is List<dynamic>) {
+      final lines = decoded
+          .whereType<Map<String, dynamic>>()
+          .map(LyricLine.fromJson)
+          .where((l) => l.text.trim().isNotEmpty)
+          .toList(growable: false);
+      if (lines.isNotEmpty) {
+        final hasWords = lines.any((l) => l.words.isNotEmpty);
+        return SyncLrcLyrics(
+          ok: true,
+          mode: hasWords ? 'karaoke' : 'synced',
+          lines: lines,
+        );
+      }
+    }
+    return null;
+  }
+
+  static String? _recoverMalformedJsonText(String raw) {
+    const keys = <String>[
+      'syncedLyrics',
+      'synced',
+      'lrc',
+      'plainLyrics',
+      'plain',
+      'lyrics',
+      'text',
+      'content',
+    ];
+    for (final key in keys) {
+      final match = RegExp('"$key"\\s*:\\s*"').firstMatch(raw);
+      if (match == null) continue;
+      final sb = StringBuffer();
+      var i = match.end;
+      while (i < raw.length) {
+        final ch = raw[i];
+        if (ch == r'\' && i + 1 < raw.length) {
+          final next = raw[i + 1];
+          if (next == 'n') {
+            sb.write('\n');
+            i += 2;
+          } else if (next == 'r') {
+            sb.write('\r');
+            i += 2;
+          } else if (next == 't') {
+            sb.write(' ');
+            i += 2;
+          } else if (next == '"' || next == r'\' || next == '/') {
+            sb.write(next);
+            i += 2;
+          } else if (next == 'u' && i + 5 < raw.length) {
+            final hex = raw.substring(i + 2, i + 6);
+            final code = int.tryParse(hex, radix: 16);
+            if (code != null) {
+              sb.writeCharCode(code);
+              i += 6;
+            } else {
+              sb.write('\n');
+              sb.write(next);
+              i += 2;
+            }
+          } else {
+            // Gracefully recover stray escapes like `\п` from pasted JSON.
+            sb.write('\n');
+            sb.write(next);
+            i += 2;
+          }
+        } else if (ch == '"') {
+          final tail = raw.substring(i + 1).trimLeft();
+          if (tail.isEmpty || tail.startsWith('}') || tail.startsWith(',')) {
+            break;
+          }
+          sb.write('"');
+          i++;
+        } else {
+          sb.write(ch);
+          i++;
+        }
+      }
+      final result = sb.toString().trim();
+      if (result.isNotEmpty) return result;
+    }
+    return null;
   }
 
   static int _toMs(String? minStr, String? secStr, String? fracStr) {

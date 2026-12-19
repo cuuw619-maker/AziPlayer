@@ -7,6 +7,7 @@ import '../bridge/azi_bridge.dart';
 import '../services/azi_crash_shield.dart';
 import '../theme/azi_studio_theme.dart';
 import '../theme/azi_theme.dart';
+import '../widgets/azi_equalizer_deck.dart';
 import '../widgets/azi_studio_icons.dart';
 import '../widgets/azi_studio_ui.dart';
 
@@ -25,14 +26,6 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab>
     with SingleTickerProviderStateMixin {
-  static const List<String> _bandLabels = <String>[
-    '60 Гц',
-    '230 Гц',
-    '910 Гц',
-    '3.6 кГц',
-    '14 кГц',
-  ];
-
   static const List<(String id, String label)> _shaderModes = <(String, String)>[
     ('auto', 'Авто'),
     ('wgsl', 'WGSL'),
@@ -42,8 +35,6 @@ class _SettingsTabState extends State<SettingsTab>
 
   double? _localSpeed;
   double? _localPitch;
-  double? _localBass;
-  final Map<int, double> _localBands = <int, double>{};
   int _lockTapCount = 0;
   bool _showPluginsSoonHint = false;
   late final AnimationController _shakeCtrl;
@@ -82,7 +73,6 @@ class _SettingsTabState extends State<SettingsTab>
     final selectedPalette = AziAccentPalette.fromId(state.accentPalette);
     final shownSpeed = _localSpeed ?? pb.playbackSpeed;
     final shownPitch = _localPitch ?? pb.playbackPitch;
-    final shownBass = _localBass ?? (state.bassBoostStrength / 10.0);
     final sleepActive =
         state.sleepTimerEndOfTrack || state.sleepTimerRemainingSec > 0;
     final palettes = AziAccentPalette.values;
@@ -318,92 +308,18 @@ class _SettingsTabState extends State<SettingsTab>
               Container(height: 1, color: colors.hairline),
               const SizedBox(height: 12),
 
-              // EQ Presets
-              Text('Пресеты эквалайзера', style: type.caption),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: AziEqPresetInfo.presets
-                    .map(
-                      (preset) => AziChip(
-                        label: preset.label,
-                        selected: state.eqPresetId == preset.id,
-                        onTap: () => widget.bridge.setEqPreset(preset.id),
-                      ),
-                    )
-                    .toList(growable: false),
+              // Studio Equalizer console (frequency curve + 5 vertical faders + 8 presets / «Свой» + Bass Boost)
+              AziEqualizerDeck(
+                enabled: state.eqEnabled,
+                presetId: state.eqPresetId,
+                bandsDb: state.eqBandsDb,
+                bassBoostStrength: state.bassBoostStrength,
+                audioFxSupported: state.audioFxSupported,
+                onSelectPreset: widget.bridge.setEqPreset,
+                onBandChangeEnd: (bandIdx, db) =>
+                    widget.bridge.setEqBand(bandIdx, db),
+                onBassBoostChangeEnd: widget.bridge.setBassBoost,
               ),
-              const SizedBox(height: 14),
-
-              // 5-band Equalizer sliders
-              ...List<Widget>.generate(5, (bandIdx) {
-                final remoteDb = bandIdx < state.eqBandsDb.length
-                    ? state.eqBandsDb[bandIdx]
-                    : 0.0;
-                final shownDb = _localBands[bandIdx] ?? remoteDb;
-                final sign = shownDb > 0.05 ? '+' : '';
-                return Column(
-                  children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        Text(_bandLabels[bandIdx], style: type.caption),
-                        Text(
-                          '$sign${shownDb.toStringAsFixed(1)} дБ',
-                          style: type.monoTimer.copyWith(
-                            fontSize: 11.5,
-                            color: shownDb.abs() > 0.1
-                                ? colors.accent
-                                : colors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    AziSlider(
-                      value: shownDb,
-                      min: -12.0,
-                      max: 12.0,
-                      centerOrigin: true,
-                      onChanged: (v) => setState(() => _localBands[bandIdx] = v),
-                      onChangeEnd: (v) async {
-                        setState(() => _localBands.remove(bandIdx));
-                        await widget.bridge.setEqBand(bandIdx, v);
-                      },
-                    ),
-                  ],
-                );
-              }),
-
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text('Усиление баса (Bass Boost)', style: type.bodyMedium),
-                  Text(
-                    '${shownBass.round()}%',
-                    style: type.monoTimer.copyWith(color: colors.accent),
-                  ),
-                ],
-              ),
-              AziSlider(
-                value: shownBass,
-                min: 0.0,
-                max: 100.0,
-                onChanged: (v) => setState(() => _localBass = v),
-                onChangeEnd: (v) async {
-                  setState(() => _localBass = null);
-                  await widget.bridge.setBassBoost((v * 10).round());
-                },
-              ),
-              if (!state.audioFxSupported)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Аппаратный AudioFX недоступен на этом устройстве; настройки сохранены.',
-                    style: type.caption,
-                  ),
-                ),
             ],
           ),
         ),

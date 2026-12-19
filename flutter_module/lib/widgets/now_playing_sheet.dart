@@ -1004,23 +1004,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         ),
         const SizedBox(height: 8),
         Expanded(
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              gradient: RadialGradient(
-                center: const Alignment(0.0, -0.14),
-                radius: 0.92,
-                colors: <Color>[
-                  Color(_palette.dominantArgb).withValues(
-                    alpha: colors.isDark ? 0.24 : 0.14,
-                  ),
-                  colors.accent.withValues(alpha: colors.isDark ? 0.10 : 0.05),
-                  const Color(0x00000000),
-                ],
-                stops: const <double>[0.0, 0.48, 1.0],
-              ),
-            ),
-            child: _loadingLyrics
+          child: _loadingLyrics
                 ? Center(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1061,18 +1045,35 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                           builder: (context, activeIdx, _) {
                             final lyrics = _lyrics!;
                             final isPlain = lyrics.mode == 'plain';
-                            final hasIntroGap = !isPlain &&
+                            final isKaraoke = lyrics.mode == 'karaoke';
+                            final hasIntroGap = isKaraoke &&
                                 lyrics.lines.isNotEmpty &&
                                 lyrics.lines.first.startMs >= 2600;
                             final totalItems =
                                 lyrics.lines.length + (hasIntroGap ? 1 : 0);
+                            final glowTint = Color(_palette.dominantArgb);
+
+                            final softGlowShadows = <Shadow>[
+                              Shadow(
+                                color: glowTint.withValues(
+                                  alpha: colors.isDark ? 0.34 : 0.18,
+                                ),
+                                blurRadius: 16,
+                              ),
+                              Shadow(
+                                color: colors.textPrimary.withValues(
+                                  alpha: colors.isDark ? 0.18 : 0.10,
+                                ),
+                                blurRadius: 6,
+                              ),
+                            ];
 
                             return ListView.builder(
                               controller: _lyricsScrollCtrl,
                               physics: const BouncingScrollPhysics(),
                               padding: const EdgeInsets.symmetric(
                                 vertical: 82,
-                                horizontal: 6,
+                                horizontal: 8,
                               ),
                               itemCount: totalItems,
                               itemBuilder: (context, rawIdx) {
@@ -1104,7 +1105,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
                                 final idx = hasIntroGap ? rawIdx - 1 : rawIdx;
                                 final LyricLine line = lyrics.lines[idx];
-                                final isActive = !isPlain && idx == activeIdx;
+                                final hasRealWords =
+                                    isKaraoke && line.words.isNotEmpty;
+                                final isActive =
+                                    !isPlain && idx == activeIdx;
                                 final isPast = !isPlain &&
                                     activeIdx >= 0 &&
                                     idx < activeIdx;
@@ -1116,9 +1120,15 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                         ? nextStart - line.endMs
                                         : 0;
                                 final hasInterludeAfter =
-                                    !isPlain && gapMs >= 2600;
+                                    isKaraoke && gapMs >= 2600;
                                 final key =
                                     _lineKeys.putIfAbsent(idx, GlobalKey.new);
+
+                                // Non-word-synced text stays calm and softly glowing
+                                // with zero background boxes, zero sweep, zero shifts.
+                                final textOpacity = !isKaraoke
+                                    ? (isPlain ? 0.94 : 0.88)
+                                    : (isPast ? 0.42 : 0.34);
 
                                 return Column(
                                   key: key,
@@ -1139,44 +1149,12 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                               _scrollToLine(idx);
                                               widget.bridge.seekTo(line.startMs);
                                             },
-                                      child: AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 280),
-                                        curve: Curves.easeOutCubic,
-                                        margin: const EdgeInsets.symmetric(
-                                          vertical: 4,
-                                        ),
+                                      child: Padding(
                                         padding: const EdgeInsets.symmetric(
-                                          vertical: 10,
-                                          horizontal: 10,
+                                          vertical: 11,
+                                          horizontal: 6,
                                         ),
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(16),
-                                          color: isActive
-                                              ? colors.accent.withValues(
-                                                  alpha: colors.isDark
-                                                      ? 0.09
-                                                      : 0.07,
-                                                )
-                                              : const Color(0x00000000),
-                                          boxShadow: isActive
-                                              ? <BoxShadow>[
-                                                  BoxShadow(
-                                                    color: Color(
-                                                      _palette.dominantArgb,
-                                                    ).withValues(
-                                                      alpha: colors.isDark
-                                                          ? 0.22
-                                                          : 0.12,
-                                                    ),
-                                                    blurRadius: 28,
-                                                    spreadRadius: -4,
-                                                  ),
-                                                ]
-                                              : null,
-                                        ),
-                                        child: isActive
+                                        child: hasRealWords && isActive
                                             ? RepaintBoundary(
                                                 child: ValueListenableBuilder<
                                                     double>(
@@ -1194,24 +1172,23 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                               )
                                             : AnimatedOpacity(
                                                 duration: const Duration(
-                                                  milliseconds: 280,
+                                                  milliseconds: 260,
                                                 ),
-                                                opacity: isPlain
-                                                    ? 0.90
-                                                    : isPast
-                                                        ? 0.42
-                                                        : 0.34,
+                                                opacity: textOpacity,
                                                 child: Text(
                                                   line.text,
                                                   style: TextStyle(
                                                     fontFamily:
                                                         'PlusJakartaSans',
                                                     fontSize:
-                                                        isPlain ? 20 : 24,
-                                                    height: 1.28,
+                                                        !isKaraoke ? 21 : 24,
+                                                    height: 1.32,
                                                     fontWeight: FontWeight.w700,
-                                                    letterSpacing: -0.4,
+                                                    letterSpacing: -0.35,
                                                     color: colors.textPrimary,
+                                                    shadows: !isKaraoke
+                                                        ? softGlowShadows
+                                                        : null,
                                                   ),
                                                 ),
                                               ),
@@ -1250,7 +1227,6 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                           },
                         ),
                       ),
-          ),
         ),
       ],
     );

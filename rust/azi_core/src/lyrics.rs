@@ -274,51 +274,155 @@ fn join_words_text(words: &[LyricWord]) -> String {
     out
 }
 
-fn interpolate_line_words(text: &str, start_ms: i64, end_ms: i64) -> Vec<LyricWord> {
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    if tokens.is_empty() {
-        return Vec::new();
-    }
-    let total_chars: usize = tokens.iter().map(|w| w.chars().count().max(1)).sum();
-    let total_span = (end_ms - start_ms).max(tokens.len() as i64 * 120);
-    let mut cursor = start_ms;
-    let mut words = Vec::with_capacity(tokens.len());
-    for (idx, token) in tokens.iter().enumerate() {
-        let weight = token.chars().count().max(1) as i64;
-        let slice = if idx + 1 == tokens.len() {
-            (start_ms + total_span - cursor).max(80)
-        } else {
-            ((total_span * weight) / total_chars.max(1) as i64).max(80)
-        };
-        let end = cursor + slice;
-        words.push(LyricWord {
-            text: (*token).to_string(),
-            start_ms: cursor,
-            end_ms: end,
-            space_before: idx > 0,
-        });
-        cursor = end;
-    }
-    words
+fn unescape_literal_newlines(s: &str) -> String {
+    s.replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\\r", "\n")
+        .replace("\\t", " ")
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
 }
 
-fn try_parse_json_lyrics(raw: &str, track_duration_ms: i64) -> Option<ParsedLyrics> {
-    let trimmed = raw.trim();
-    if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+fn recover_malformed_json_string_field(raw: &str) -> Option<String> {
+    const KEYS: [&str; 8] = [
+        "syncedLyrics",
+        "synced",
+        "lrc",
+        "plainLyrics",
+        "plain",
+        "lyrics",
+        "text",
+        "content",
+    ];
+    for key in KEYS {
+        let needle = format!("\"{}\"", key);
+        let Some(k_pos) = raw.find(&needle) else {
+            continue;
+        };
+        let after_key = &raw[k_pos + needle.len()..];
+        let trimmed_after = after_key.trim_start();
+        let Some(after_colon) = trimmed_after.strip_prefix(':') else {
+            continue;
+        };
+        let val_start = after_colon.trim_start();
+        let Some(rest) = val_start.strip_prefix('"') else {
+            continue;
+        };
+        let mut out = String::new();
+        let mut chars = rest.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some('/') => out.push('/'),
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                            if let Some(decoded) = char::from_u32(code) {
+                                out.push(decoded);
+                            }
+                        }
+                    }
+                    // Recover gracefully from typos like `\п` by preserving the char cleanly.
+                    Some(other) => {
+                        out.push('\n');
+                        out.push(other);
+                    }
+                    None => break,
+                }
+            } else if ch == '"' {
+                // Stop when quote ends the JSON string value (followed by , } or whitespace then , }).
+                let remaining: String = chars.clone().collect();
+                let tail = remaining.trim_start();
+                if tail.is_empty() || tail.starts_with('}') || tail.starts_with(',') {
+                    break;
+                }
+                out.push('"');
+            } else {
+                out.push(ch);
+            }
+        }
+        let cleaned = out.trim();
+        if !cleaned.is_empty() {
+            return Some(cleaned.to_string());
+        }
+    }
+    None
+}
+
+fn try_parse_json_value(val: &Value, track_duration_ms: i64, depth: u8) -> Option<ParsedLyrics> {
+    if depth > 3 {
         return None;
     }
-    let val: Value = serde_json::from_str(trimmed).ok()?;
-    let arr = if let Some(a) = val.as_array() {
-        a
-    } else if let Some(obj) = val.as_object() {
-        obj.get("lines")
+    if let Some(s) = val.as_str() {
+        let unescaped = unescape_literal_newlines(s);
+        if !unescaped.trim().is_empty() {
+            return Some(parse_synclrc_lyrics_depth(&unescaped, "", track_duration_ms, depth + 1));
+        }
+        return None;
+    }
+
+    if let Some(obj) = val.as_object() {
+        // Prefer synced string fields first when present.
+        for key in ["syncedLyrics", "synced", "lrc"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                let unescaped = unescape_literal_newlines(s);
+                if !unescaped.trim().is_empty() {
+                    let parsed = parse_synclrc_lyrics_depth(&unescaped, "", track_duration_ms, depth + 1);
+                    if !parsed.lines.is_empty() {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+
+        // Structured arrays (`lines`, `lyrics`, `items`).
+        if let Some(arr) = obj
+            .get("lines")
             .or_else(|| obj.get("lyrics"))
             .or_else(|| obj.get("items"))
-            .and_then(Value::as_array)?
-    } else {
-        return None;
-    };
+            .and_then(Value::as_array)
+        {
+            if let Some(parsed) = parse_json_lines_array(arr, track_duration_ms) {
+                return Some(parsed);
+            }
+        }
 
+        // Plain / generic string fields (`plain`, `plainLyrics`, `lyrics`, `text`, `content`).
+        for key in ["plainLyrics", "plain", "lyrics", "text", "content"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                let unescaped = unescape_literal_newlines(s);
+                if !unescaped.trim().is_empty() {
+                    let parsed = parse_synclrc_lyrics_depth(&unescaped, "", track_duration_ms, depth + 1);
+                    if !parsed.lines.is_empty() {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+
+        // Nested envelope objects (`data`, `result`, `payload`).
+        for key in ["data", "result", "payload"] {
+            if let Some(nested) = obj.get(key) {
+                if let Some(parsed) = try_parse_json_value(nested, track_duration_ms, depth + 1) {
+                    return Some(parsed);
+                }
+            }
+        }
+        return None;
+    }
+
+    if let Some(arr) = val.as_array() {
+        return parse_json_lines_array(arr, track_duration_ms);
+    }
+    None
+}
+
+fn parse_json_lines_array(arr: &[Value], track_duration_ms: i64) -> Option<ParsedLyrics> {
     let mut has_karaoke = false;
     let mut lines = Vec::new();
     for entry in arr {
@@ -407,9 +511,6 @@ fn try_parse_json_lyrics(raw: &str, track_duration_ms: i64) -> Option<ParsedLyri
             .or_else(|| words.last().map(|w| w.end_ms))
             .unwrap_or(start_ms + 3_200)
             .max(start_ms + 250);
-        if words.is_empty() {
-            words = interpolate_line_words(&text, start_ms.max(0), end_ms);
-        }
         lines.push(LyricLine {
             start_ms: start_ms.max(0),
             end_ms: end_ms.min(track_duration_ms.max(end_ms)),
@@ -430,6 +531,27 @@ fn try_parse_json_lyrics(raw: &str, track_duration_ms: i64) -> Option<ParsedLyri
         },
         lines,
     })
+}
+
+fn try_parse_json_lyrics(raw: &str, track_duration_ms: i64, depth: u8) -> Option<ParsedLyrics> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('{') && !trimmed.starts_with('[') && !trimmed.starts_with('"') {
+        return None;
+    }
+    if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(parsed) = try_parse_json_value(&val, track_duration_ms, depth) {
+            return Some(parsed);
+        }
+    }
+    if depth < 3 {
+        if let Some(recovered) = recover_malformed_json_string_field(trimmed) {
+            let parsed = parse_synclrc_lyrics_depth(&recovered, "", track_duration_ms, depth + 1);
+            if !parsed.lines.is_empty() {
+                return Some(parsed);
+            }
+        }
+    }
+    None
 }
 
 /// Parses SRT and WebVTT cue blocks (preserving explicit cue end times so long pauses trigger 3 dots).
@@ -481,12 +603,11 @@ fn try_parse_srt_or_vtt(raw: &str) -> Option<ParsedLyrics> {
                     } else {
                         let cleaned = strip_markup_tags(&raw_body);
                         if !cleaned.is_empty() {
-                            let words = interpolate_line_words(&cleaned, safe_start, safe_end);
                             lines_out.push(LyricLine {
                                 start_ms: safe_start,
                                 end_ms: safe_end,
                                 text: cleaned,
-                                words,
+                                words: Vec::new(),
                             });
                         }
                     }
@@ -516,12 +637,23 @@ pub fn parse_synclrc_lyrics(
     fallback_plain: &str,
     track_duration_ms: i64,
 ) -> ParsedLyrics {
+    parse_synclrc_lyrics_depth(raw_lrc, fallback_plain, track_duration_ms, 0)
+}
+
+fn parse_synclrc_lyrics_depth(
+    raw_lrc: &str,
+    fallback_plain: &str,
+    track_duration_ms: i64,
+    depth: u8,
+) -> ParsedLyrics {
     let normalized_raw = strip_bom_and_normalize(raw_lrc);
     let normalized_plain = strip_bom_and_normalize(fallback_plain);
 
-    // 1. JSON word/line-level lyrics format
-    if let Some(json_parsed) = try_parse_json_lyrics(&normalized_raw, track_duration_ms) {
-        return json_parsed;
+    // 1. JSON word/line/synced/plain lyrics format
+    if depth <= 3 {
+        if let Some(json_parsed) = try_parse_json_lyrics(&normalized_raw, track_duration_ms, depth) {
+            return json_parsed;
+        }
     }
 
     // 2. SRT / WebVTT cue format
@@ -588,14 +720,12 @@ pub fn parse_synclrc_lyrics(
                     } else {
                         gap_end
                     };
-                    // Keep natural vocal end so long instrumental gaps can display 3 animated dots.
                     (w, computed_end.max(start_ms + 250))
                 }
                 None => {
-                    // Cap synthetic line duration on huge instrumental gaps so 3 dots appear.
                     let estimated_dur = (text.chars().count() as i64 * 115).clamp(1_600, 6_500);
                     let line_end = gap_end.min(start_ms + estimated_dur).max(start_ms + 300);
-                    (interpolate_line_words(&text, start_ms, line_end), line_end)
+                    (Vec::new(), line_end)
                 }
             };
             lines.push(LyricLine {
@@ -633,22 +763,17 @@ pub fn parse_synclrc_lyrics(
         };
     }
 
-    let safe_dur = track_duration_ms.max(plain_lines.len() as i64 * 3_000);
-    let slice_ms = (safe_dur / plain_lines.len() as i64).max(1_500);
     let mut lines = Vec::with_capacity(plain_lines.len());
-    for (idx, txt) in plain_lines.into_iter().enumerate() {
+    for txt in plain_lines {
         let cleaned = strip_markup_tags(txt);
         if cleaned.is_empty() {
             continue;
         }
-        let start_ms = idx as i64 * slice_ms;
-        let end_ms = start_ms + slice_ms;
-        let words = interpolate_line_words(&cleaned, start_ms, end_ms);
         lines.push(LyricLine {
-            start_ms,
-            end_ms,
+            start_ms: 0,
+            end_ms: 0,
             text: cleaned,
-            words,
+            words: Vec::new(),
         });
     }
     ParsedLyrics {

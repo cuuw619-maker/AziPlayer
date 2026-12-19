@@ -407,6 +407,56 @@ void main() {
     expect(jsonLyrics.lines.first.words.last.spaceBefore, isTrue);
   });
 
+  test('SyncLrcLyrics.fromRawText handles plain, syncedLyrics, nested, and malformed JSON', () {
+    final plainJson = SyncLrcLyrics.fromRawText(
+      r'{"plain":"(ken)\n\nАляска куртка, мы выглядим так круто\nНа ней норковая шуба"}',
+    );
+    expect(plainJson.ok, isTrue);
+    expect(plainJson.mode, 'plain');
+    expect(plainJson.lines.length, 3);
+    expect(plainJson.lines.first.text, '(ken)');
+    expect(plainJson.lines[1].text, 'Аляска куртка, мы выглядим так круто');
+    expect(plainJson.lines.every((l) => l.words.isEmpty), isTrue);
+
+    final nestedJson = SyncLrcLyrics.fromRawText(
+      r'{"data":{"plainLyrics":"First verse\nSecond verse"}}',
+    );
+    expect(nestedJson.ok, isTrue);
+    expect(nestedJson.mode, 'plain');
+    expect(nestedJson.lines.length, 2);
+
+    final syncedInsideJson = SyncLrcLyrics.fromRawText(
+      r'{"syncedLyrics":"[00:02.00]Line A\n[00:05.00]Line B","plain":"Line A\nLine B"}',
+    );
+    expect(syncedInsideJson.ok, isTrue);
+    expect(syncedInsideJson.mode, 'synced');
+    expect(syncedInsideJson.lines.length, 2);
+    expect(syncedInsideJson.lines.first.startMs, 2000);
+
+    final malformedJson = SyncLrcLyrics.fromRawText(
+      r'{"plain":"Первая строка\nВторая строка\пТретья строка"}',
+    );
+    expect(malformedJson.ok, isTrue);
+    expect(malformedJson.mode, 'plain');
+    expect(malformedJson.lines.length, 3);
+    expect(malformedJson.lines.last.text, 'пТретья строка');
+  });
+
+  test('AziEqPresetInfo exposes 8 valid presets matching flat defaults', () {
+    expect(AziEqPresetInfo.presets.length, 8);
+    expect(AziEqPresetInfo.presets.first.id, 'flat');
+    expect(AziEqPresetInfo.presets.first.bassBoost, 0);
+    final ids = AziEqPresetInfo.presets.map((p) => p.id).toSet();
+    expect(ids.length, 8);
+    for (final preset in AziEqPresetInfo.presets) {
+      expect(preset.bandsDb.length, 5);
+      expect(preset.bassBoost, inInclusiveRange(0, 1000));
+      for (final db in preset.bandsDb) {
+        expect(db, inInclusiveRange(-12.0, 12.0));
+      }
+    }
+  });
+
   test('AziPlayerState parses audio effects, sleep timer, shader mode, and track stats', () {
     final state = AziPlayerState.fromMap({
       'authMode': 'guest',
