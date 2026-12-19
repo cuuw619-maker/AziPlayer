@@ -203,24 +203,48 @@ void main() {
 
     expect(find.text('Звук и эквалайзер'), findsOneWidget);
 
-    final settingsScroll = find.byType(Scrollable).last;
-    await tester.scrollUntilVisible(
-      find.text('Таймер сна'),
-      260,
-      scrollable: settingsScroll,
+    final settingsScroll = find
+        .descendant(
+          of: find.byKey(const PageStorageKey<String>('settings_tab_list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    expect(
+      tester.widget<Scrollable>(settingsScroll).axisDirection,
+      AxisDirection.down,
     );
+
+    final settingsGutter = Offset(
+      tester.getTopLeft(settingsScroll).dx + 10,
+      tester.getCenter(settingsScroll).dy,
+    );
+    final viewportTop = tester.getTopLeft(settingsScroll).dy;
+    final viewportBottom = tester.getBottomLeft(settingsScroll).dy;
+    Future<void> scrollSettingsTo(Finder target) async {
+      for (var step = 0; step < 25; step++) {
+        if (target.evaluate().isNotEmpty) {
+          final rect = tester.getRect(target.first);
+          if (rect.top >= viewportTop && rect.bottom <= viewportBottom) {
+            return;
+          }
+        }
+        await tester.dragFrom(settingsGutter, const Offset(0, -240));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await scrollSettingsTo(find.text('Таймер сна'));
     expect(find.text('Таймер сна'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Цвет акцента'),
-      260,
-      scrollable: settingsScroll,
-    );
+    await scrollSettingsTo(find.text('Цвет акцента'));
     expect(find.text('Цвет акцента'), findsOneWidget);
-    // Color circles must have no visible text names.
-    expect(find.text('Платина'), findsNothing);
-    expect(find.bySemanticsLabel('Платина'), findsOneWidget);
-    expect(find.bySemanticsLabel('Мята'), findsOneWidget);
+    // Color circles must have no visible text names and all 10 must be present.
+    expect(AziAccentPalette.values.length, 10);
+    await scrollSettingsTo(find.bySemanticsLabel(AziAccentPalette.values.last.label));
+    for (final palette in AziAccentPalette.values) {
+      expect(find.text(palette.label), findsNothing);
+      expect(find.bySemanticsLabel(palette.label), findsOneWidget);
+    }
   });
 
   test('prefetchLyricsAround preloads [-1, 0, +1, +2] window with LRU cache', () async {
