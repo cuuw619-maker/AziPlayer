@@ -1599,7 +1599,7 @@ class AziFlutterBridge(
                     cRepo.sendChatRequestByUid(me, targetProfile)
                         .onSuccess { chatId -> result.success(mapOf("status" to "success", "chatId" to chatId)) }
                         .onFailure { err ->
-                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка отправки заявки")))
+                            result.success(mapOf("status" to "error", "message" to formatChatError(err, "Ошибка отправки заявки")))
                         }
                 }
             }
@@ -1615,7 +1615,7 @@ class AziFlutterBridge(
                     cRepo.acceptChatRequest(uid, requestId)
                         .onSuccess { chatId -> result.success(mapOf("status" to "success", "chatId" to chatId)) }
                         .onFailure { err ->
-                            result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка принятия заявки")))
+                            result.success(mapOf("status" to "error", "message" to formatChatError(err, "Ошибка принятия заявки")))
                         }
                 }
             }
@@ -3140,6 +3140,21 @@ class AziFlutterBridge(
         scope.cancel()
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
+    }
+
+    private fun formatChatError(err: Throwable, fallback: String): String {
+        val raw = generateSequence(err) { it.cause }
+            .mapNotNull { it.localizedMessage ?: it.message }
+            .firstOrNull { it.isNotBlank() }
+            ?: return fallback
+        return if (
+            raw.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            raw.contains("Missing or insufficient permissions", ignoreCase = true)
+        ) {
+            "Недостаточно прав доступа в базе. Попробуйте повторить действие через несколько секунд."
+        } else {
+            raw
+        }
     }
 
     companion object {

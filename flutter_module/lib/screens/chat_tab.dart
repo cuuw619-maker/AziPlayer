@@ -181,7 +181,7 @@ class _ChatTabState extends State<ChatTab> {
                     const SizedBox(height: 10),
                     AziTextField(
                       controller: _searchCtrl,
-                      placeholder: 'Введите @никнейм или имя друга',
+                      placeholder: 'Введите @никнейм',
                       leadingIcon: AziIconKind.search,
                       onSubmitted: _searchFriends,
                       onChanged: (v) {

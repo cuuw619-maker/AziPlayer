@@ -257,10 +257,16 @@ class ChatRepository(
             ensureChatKeysPublished(uid)
 
             val chatRef = db.collection("chats").document(req.chatId)
-            val existingChat = chatRef.get().await()
+            val existingChat = try {
+                chatRef.get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             val participants = listOf(req.fromUid, req.toUid).sorted()
             val batch = db.batch()
-            if (!existingChat.exists()) {
+            if (existingChat == null || !existingChat.exists()) {
                 batch.set(
                     chatRef,
                     mapOf(
