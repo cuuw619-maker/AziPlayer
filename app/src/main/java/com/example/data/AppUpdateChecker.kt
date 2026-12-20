@@ -26,12 +26,12 @@ data class AppReleaseInfo(
 ) {
     fun toBridgeMap(): Map<String, Any?> = mapOf(
         "currentVersion" to currentVersion,
-        "latestTag" to latestTag,
-        "latestName" to latestName,
-        "changelog" to changelog,
-        "apkUrl" to apkUrl,
+        "latestVersion" to latestName,
+        "tagName" to latestTag,
+        "releaseNotes" to changelog,
+        "downloadUrl" to apkUrl.takeIf { it.isNotBlank() },
         "htmlUrl" to htmlUrl,
-        "isUpdateAvailable" to isUpdateAvailable,
+        "hasUpdate" to isUpdateAvailable,
         "isPrerelease" to isPrerelease,
         "repo" to repo
     )

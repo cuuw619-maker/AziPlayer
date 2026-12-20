@@ -17,6 +17,7 @@ import android.util.LruCache
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
@@ -2272,20 +2273,20 @@ class AziFlutterBridge(
             // === GitHub Releases Updater (0.3 alpha) ===
             "setGithubReleasesRepo" -> {
                 val repo = call.argument<String>("repo").orEmpty()
-                updateChecker.setConfiguredRepo(repo)
+                updateChecker.saveConfiguredRepo(repo)
                 emitState()
                 result.success(updateChecker.getConfiguredRepo())
             }
             "checkForUpdates" -> {
                 scope.launch {
-                    val info = updateChecker.checkForUpdates()
+                    val info = updateChecker.checkForUpdates().getOrNull()
                     result.success(info?.toBridgeMap())
                 }
             }
             "downloadUpdateApk" -> {
                 val url = call.argument<String>("url").orEmpty()
                 val version = call.argument<String>("version").orEmpty().ifBlank { "update" }
-                val started = updateChecker.downloadApk(url, version)
+                val started = updateChecker.startDownloadOrOpen(url, "AziPlayer-$version.apk").isSuccess
                 result.success(started)
             }
             // === Online Music (Audius + Jamendo) ===
@@ -2315,7 +2316,7 @@ class AziFlutterBridge(
                 val idx = onlineTracksCache.indexOfFirst { it.trackId == onlineId && (source.isEmpty() || it.source == source) }
                 if (idx >= 0) {
                     val queue = onlineTracksCache.map { it.toAudioTrack() }
-                    queue.forEach { trackByKey[it.trackKey] = it }
+                    trackByKey = trackByKey + queue.associateBy { it.trackKey }
                     playbackController.playQueue(queue, idx, 0L, autoPlay = true)
                     emitState()
                     result.success(true)
@@ -2333,7 +2334,7 @@ class AziFlutterBridge(
                             mimeType = "audio/mpeg",
                             bitrateKbps = 256
                         )
-                        trackByKey[single.trackKey] = single
+                        trackByKey = trackByKey + (single.trackKey to single)
                         playbackController.playQueue(listOf(single), 0, 0L, autoPlay = true)
                         emitState()
                         result.success(true)
@@ -2854,8 +2855,8 @@ class AziFlutterBridge(
             "lyricsOffsetMs" to audioEffects.lyricsOffsetMs,
             "lyricsFontScale" to audioEffects.lyricsFontScale.toDouble(),
             "lyricsCacheBytes" to syncLrcClient.getCacheSizeBytes(),
-            "appVersion" to updateChecker.getCurrentVersionName(),
-            "appVersionCode" to updateChecker.getCurrentVersionCode(),
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appVersionCode" to BuildConfig.VERSION_CODE,
             "githubRepo" to updateChecker.getConfiguredRepo(),
             "spotifyConnected" to spotifyAuth.isConnected(),
             "spotifyDisplayName" to spotifyAuth.getDisplayName(),

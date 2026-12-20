@@ -1213,10 +1213,16 @@ class ChatRepository(
                     )
                 }
                 withContext(Dispatchers.Default) {
-                    val res = AziNativeCore.openChatMessagesBatch(ourPriv, peerPub, callContext, arr.toString())
-                    val msgs = res.optJSONArray("messages")
-                    val first = msgs?.optJSONObject(0)
-                    val b64 = first?.optString("mediaB64").orEmpty()
+                    val opened = AziNativeCore.openChatMessagesBatch(
+                        myUid = myUid,
+                        ourPrivB64 = ourPriv,
+                        peerPubB64 = peerPub,
+                        chatId = callContext,
+                        messagesJson = arr.toString()
+                    )
+                    val first = if (opened.length() > 0) opened.optJSONObject(0) else null
+                    val err = if (first == null || first.isNull("decryptError")) "" else first.optString("decryptError", "")
+                    val b64 = if (err.isEmpty()) first?.optString("mediaB64").orEmpty() else ""
                     if (b64.isNotEmpty()) {
                         runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
                     } else null
