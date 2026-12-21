@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import com.example.model.AudioTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +13,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 data class OnlineTrackResult(
@@ -21,22 +24,26 @@ data class OnlineTrackResult(
     val durationMs: Long,
     val artworkUrl: String?,
     val streamUrl: String,
-    val source: String // audius | jamendo
+    val source: String // youtube | audius | jamendo
 ) {
-    fun toAudioTrack(): AudioTrack {
+    fun toAudioTrack(resolvedStreamUrl: String = streamUrl): AudioTrack {
         val numericId = -abs("${source}:$trackId".hashCode().toLong()).let {
             if (it == 0L) -1L else it
         }
         return AudioTrack(
             id = numericId,
-            contentUri = streamUrl,
+            contentUri = resolvedStreamUrl,
             title = title,
             artist = artist,
             album = album,
             durationMs = durationMs,
             albumArtUri = artworkUrl,
-            mimeType = "audio/mpeg",
-            bitrateKbps = if (source == "audius") 320 else 192
+            mimeType = if (source == "youtube") "audio/mp4" else "audio/mpeg",
+            bitrateKbps = when (source) {
+                "audius" -> 320
+                "youtube" -> 160
+                else -> 192
+            }
         )
     }
 
@@ -57,15 +64,20 @@ data class OnlineTrackResult(
             "albumArtUri" to artworkUrl,
             "streamUrl" to streamUrl,
             "source" to source,
-            "qualityLabel" to if (source == "audius") "AUDIUS · STREAM" else "JAMENDO · CC"
+            "qualityLabel" to when (source) {
+                "youtube" -> "YOUTUBE · STREAM"
+                "audius" -> "AUDIUS · STREAM"
+                else -> "JAMENDO · CC"
+            }
         )
     }
 }
 
 /**
- * Legal open-catalog streaming client:
- * - Audius Discovery API (zero API key required, full tracks)
- * - Optional Jamendo API v3 (enabled when JAMENDO_CLIENT_ID is provided via BuildConfig/prefs)
+ * Multi-source online music client (zero required API keys):
+ * - YouTube audio search & resolution via public Piped / Invidious instances
+ * - Audius Discovery API (full tracks, zero key)
+ * - Optional Jamendo API v3 (enabled when JAMENDO_CLIENT_ID is provided)
  */
 class OnlineMusicClient(private val context: Context) {
 
@@ -75,6 +87,12 @@ class OnlineMusicClient(private val context: Context) {
 
     @Volatile
     private var cachedAudiusHost: String? = null
+
+    @Volatile
+    private var preferredPipedHost: String? = null
+
+    private data class CachedStream(val url: String, val expiresAtMs: Long)
+    private val youtubeStreamCache = ConcurrentHashMap<String, CachedStream>()
 
     fun getJamendoClientId(): String {
         val override = prefs.getString(KEY_JAMENDO_ID, null)?.trim().orEmpty()
@@ -90,7 +108,9 @@ class OnlineMusicClient(private val context: Context) {
 
     suspend fun getTrending(limit: Int = 25): List<OnlineTrackResult> = withContext(Dispatchers.IO) {
         val audius = fetchAudiusTrending(limit.coerceIn(5, 40))
-        if (audius.isNotEmpty()) return@withContext audius
+        val yt = if (audius.size < 8) fetchYoutubeSearch("top music 2025 audio", 12) else emptyList()
+        val combined = (audius + yt).distinctBy { "${it.source}:${it.trackId}" }
+        if (combined.isNotEmpty()) return@withContext combined
         if (isJamendoConfigured()) {
             return@withContext fetchJamendoSearch("", limit.coerceIn(5, 30))
         }
@@ -100,13 +120,224 @@ class OnlineMusicClient(private val context: Context) {
     suspend fun search(query: String, limit: Int = 25): List<OnlineTrackResult> = withContext(Dispatchers.IO) {
         val cleaned = query.trim()
         if (cleaned.isEmpty()) return@withContext getTrending(limit)
-        val out = ArrayList<OnlineTrackResult>()
-        val audius = fetchAudiusSearch(cleaned, limit.coerceIn(5, 30))
-        out.addAll(audius)
-        if (isJamendoConfigured()) {
-            out.addAll(fetchJamendoSearch(cleaned, 12))
+        coroutineScope {
+            val ytDeferred = async { fetchYoutubeSearch(cleaned, 15) }
+            val audiusDeferred = async { fetchAudiusSearch(cleaned, limit.coerceIn(5, 25)) }
+            val jamendoDeferred = async {
+                if (isJamendoConfigured()) fetchJamendoSearch(cleaned, 10) else emptyList()
+            }
+            val yt = ytDeferred.await()
+            val audius = audiusDeferred.await()
+            val jamendo = jamendoDeferred.await()
+            (yt + audius + jamendo).distinctBy { "${it.source}:${it.trackId}" }
         }
-        out.distinctBy { "${it.source}:${it.trackId}" }
+    }
+
+    /**
+     * Resolves a direct audio stream URL for a YouTube videoId via rotating Piped/Invidious nodes.
+     */
+    suspend fun resolveYoutubeStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return@withContext null
+
+        val cached = youtubeStreamCache[cleanId]
+        if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+            return@withContext cached.url
+        }
+
+        val orderedPiped = buildList {
+            preferredPipedHost?.let { add(it) }
+            for (h in PIPED_INSTANCES) {
+                if (h != preferredPipedHost) add(h)
+            }
+        }
+        for (host in orderedPiped) {
+            val raw = httpGet("$host/streams/$cleanId", timeoutMs = 6500) ?: continue
+            val url = parseBestPipedAudioUrl(raw)
+            if (!url.isNullOrBlank()) {
+                preferredPipedHost = host
+                youtubeStreamCache[cleanId] = CachedStream(url, System.currentTimeMillis() + STREAM_CACHE_MS)
+                return@withContext url
+            }
+        }
+
+        for (host in INVIDIOUS_INSTANCES) {
+            val raw = httpGet("$host/api/v1/videos/$cleanId?fields=adaptiveFormats", timeoutMs = 6500) ?: continue
+            val url = parseBestInvidiousAudioUrl(raw)
+            if (!url.isNullOrBlank()) {
+                youtubeStreamCache[cleanId] = CachedStream(url, System.currentTimeMillis() + STREAM_CACHE_MS)
+                return@withContext url
+            }
+        }
+        null
+    }
+
+    /**
+     * Matches an imported Spotify track to the best playable YouTube/Audius stream.
+     */
+    suspend fun resolveBestPlayableTrack(
+        artist: String,
+        title: String,
+        expectedDurationMs: Long
+    ): Pair<OnlineTrackResult, String>? = withContext(Dispatchers.IO) {
+        val query = "$artist $title".trim()
+        val ytHits = fetchYoutubeSearch(query, 8)
+        val sortedYt = ytHits.sortedBy { hit ->
+            if (expectedDurationMs > 0L && hit.durationMs > 0L) {
+                abs(hit.durationMs - expectedDurationMs)
+            } else {
+                0L
+            }
+        }
+        for (candidate in sortedYt.take(4)) {
+            val url = resolveYoutubeStreamUrl(candidate.trackId)
+            if (!url.isNullOrBlank()) {
+                return@withContext candidate to url
+            }
+        }
+        val audiusHits = fetchAudiusSearch(query, 5)
+        val bestAudius = audiusHits.minByOrNull { hit ->
+            if (expectedDurationMs > 0L && hit.durationMs > 0L) {
+                abs(hit.durationMs - expectedDurationMs)
+            } else {
+                0L
+            }
+        }
+        if (bestAudius != null && bestAudius.streamUrl.startsWith("https://")) {
+            return@withContext bestAudius to bestAudius.streamUrl
+        }
+        null
+    }
+
+    private fun fetchYoutubeSearch(query: String, limit: Int): List<OnlineTrackResult> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val orderedPiped = buildList {
+            preferredPipedHost?.let { add(it) }
+            for (h in PIPED_INSTANCES) {
+                if (h != preferredPipedHost) add(h)
+            }
+        }
+        for (host in orderedPiped) {
+            val raw = httpGet("$host/search?q=$encoded&filter=music_songs", timeoutMs = 6000) ?: continue
+            val parsed = parsePipedSearch(raw, limit)
+            if (parsed.isNotEmpty()) {
+                preferredPipedHost = host
+                return parsed
+            }
+        }
+        for (host in INVIDIOUS_INSTANCES) {
+            val raw = httpGet("$host/api/v1/search?q=$encoded&type=video&sort_by=relevance", timeoutMs = 6000) ?: continue
+            val parsed = parseInvidiousSearch(raw, limit)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    private fun parsePipedSearch(raw: String, limit: Int): List<OnlineTrackResult> {
+        return runCatching {
+            val items = JSONObject(raw).optJSONArray("items") ?: return@runCatching emptyList()
+            val out = ArrayList<OnlineTrackResult>()
+            for (i in 0 until items.length()) {
+                if (out.size >= limit) break
+                val obj = items.optJSONObject(i) ?: continue
+                if (obj.optString("type").lowercase().let { it.isNotEmpty() && it != "stream" }) continue
+                val urlPath = obj.optString("url")
+                val videoId = urlPath.substringAfter("v=").substringBefore("&").trim()
+                val title = obj.optString("title").trim()
+                if (videoId.isEmpty() || title.isEmpty()) continue
+                val durSec = obj.optLong("duration", 0L).coerceAtLeast(0L)
+                if (durSec <= 0L) continue
+                val artist = obj.optString("uploaderName").trim().ifBlank { "YouTube Music" }
+                val thumb = obj.optString("thumbnail").takeIf { it.startsWith("https://") }
+                out.add(
+                    OnlineTrackResult(
+                        trackId = videoId,
+                        title = title,
+                        artist = artist,
+                        album = "YouTube",
+                        durationMs = durSec * 1000L,
+                        artworkUrl = thumb,
+                        streamUrl = "yt:$videoId",
+                        source = "youtube"
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseInvidiousSearch(raw: String, limit: Int): List<OnlineTrackResult> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<OnlineTrackResult>()
+            for (i in 0 until arr.length()) {
+                if (out.size >= limit) break
+                val obj = arr.optJSONObject(i) ?: continue
+                val videoId = obj.optString("videoId").trim()
+                val title = obj.optString("title").trim()
+                val durSec = obj.optLong("lengthSeconds", 0L).coerceAtLeast(0L)
+                if (videoId.isEmpty() || title.isEmpty() || durSec <= 0L) continue
+                val artist = obj.optString("author").trim().ifBlank { "YouTube" }
+                val thumbs = obj.optJSONArray("videoThumbnails")
+                val thumb = thumbs?.optJSONObject(0)?.optString("url")?.takeIf { it.startsWith("https://") }
+                out.add(
+                    OnlineTrackResult(
+                        trackId = videoId,
+                        title = title,
+                        artist = artist,
+                        album = "YouTube",
+                        durationMs = durSec * 1000L,
+                        artworkUrl = thumb,
+                        streamUrl = "yt:$videoId",
+                        source = "youtube"
+                    )
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseBestPipedAudioUrl(raw: String): String? {
+        return runCatching {
+            val streams = JSONObject(raw).optJSONArray("audioStreams") ?: return@runCatching null
+            var bestUrl: String? = null
+            var bestScore = -1
+            for (i in 0 until streams.length()) {
+                val s = streams.optJSONObject(i) ?: continue
+                val url = s.optString("url").trim()
+                if (!url.startsWith("https://")) continue
+                val mime = s.optString("mimeType").lowercase()
+                val bitrate = s.optInt("bitrate", 0)
+                val bonus = if (mime.contains("mp4") || mime.contains("m4a")) 500_000 else 0
+                val score = bonus + bitrate
+                if (score > bestScore) {
+                    bestScore = score
+                    bestUrl = url
+                }
+            }
+            bestUrl
+        }.getOrNull()
+    }
+
+    private fun parseBestInvidiousAudioUrl(raw: String): String? {
+        return runCatching {
+            val formats = JSONObject(raw).optJSONArray("adaptiveFormats") ?: return@runCatching null
+            var bestUrl: String? = null
+            var bestBitrate = -1
+            for (i in 0 until formats.length()) {
+                val f = formats.optJSONObject(i) ?: continue
+                val type = f.optString("type").lowercase()
+                if (!type.startsWith("audio/")) continue
+                val url = f.optString("url").trim()
+                if (!url.startsWith("https://")) continue
+                val bitrate = f.optString("bitrate").toIntOrNull() ?: 0
+                if (bitrate > bestBitrate) {
+                    bestBitrate = bitrate
+                    bestUrl = url
+                }
+            }
+            bestUrl
+        }.getOrNull()
     }
 
     private fun resolveAudiusHost(): String {
@@ -158,10 +389,8 @@ class OnlineMusicClient(private val context: Context) {
             val id = obj.optString("id").trim()
             val title = obj.optString("title").trim()
             if (id.isEmpty() || title.isEmpty()) continue
-            val isStreamable = obj.optBoolean("is_streamable", true)
-            if (!isStreamable) continue
-            val userObj = obj.optJSONObject("user")
-            val artist = userObj?.optString("name")?.trim().orEmpty().ifEmpty { "Audius Artist" }
+            if (!obj.optBoolean("is_streamable", true)) continue
+            val artist = obj.optJSONObject("user")?.optString("name")?.trim().orEmpty().ifEmpty { "Audius Artist" }
             val durationSec = obj.optLong("duration", 0L).coerceAtLeast(0L)
             val artObj = obj.optJSONObject("artwork")
             val artUrl = artObj?.optString("480x480")?.takeIf { it.startsWith("https://") }
@@ -224,11 +453,12 @@ class OnlineMusicClient(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun httpGet(urlStr: String, timeoutMs: Int = 9000): String? {
+    private fun httpGet(urlStr: String, timeoutMs: Int = 8500): String? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = true
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 setRequestProperty("Accept", "application/json")
@@ -256,5 +486,18 @@ class OnlineMusicClient(private val context: Context) {
         private const val KEY_JAMENDO_ID = "jamendo_client_id"
         private const val APP_NAME = "AziPlayer"
         private const val FALLBACK_AUDIUS_HOST = "https://discoveryprovider.audius.co"
+        private const val STREAM_CACHE_MS = 30 * 60 * 1000L
+
+        private val PIPED_INSTANCES = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://api.piped.yt",
+            "https://pipedapi.tokhmi.xyz",
+            "https://pipedapi.adminforge.de"
+        )
+        private val INVIDIOUS_INSTANCES = listOf(
+            "https://inv.nadeko.net",
+            "https://invidious.nerdvpn.de",
+            "https://yewtu.be"
+        )
     }
 }

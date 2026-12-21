@@ -1248,43 +1248,81 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                                   },
                                                 ),
                                               )
-                                            : AnimatedOpacity(
-                                                duration: const Duration(
-                                                  milliseconds: 240,
-                                                ),
-                                                opacity: baseOpacity,
-                                                child: isPlain
-                                                    ? Text(
-                                                        line.text,
-                                                        style: TextStyle(
-                                                          fontFamily:
-                                                              'PlusJakartaSans',
-                                                          fontSize: lineFontSize,
-                                                          height: 1.32,
-                                                          fontWeight: isBgLine
-                                                              ? FontWeight.w500
-                                                              : FontWeight.w700,
-                                                          letterSpacing: -0.35,
-                                                          color: isBgLine
-                                                              ? colors
-                                                                  .textSecondary
-                                                              : colors
-                                                                  .textPrimary,
-                                                          shadows:
-                                                              plainGlowShadows,
-                                                        ),
-                                                      )
-                                                    : _InlineVocalSegmentsText(
-                                                        text: line.text,
-                                                        baseFontSize:
-                                                            lineFontSize,
-                                                        isLineBg: isBgLine,
-                                                        isActive: isActive,
-                                                        colors: colors,
-                                                        activeShadows:
-                                                            activeLineGlowShadows,
+                                            : isPlain
+                                                ? AnimatedOpacity(
+                                                    duration: const Duration(
+                                                      milliseconds: 240,
+                                                    ),
+                                                    opacity: baseOpacity,
+                                                    child: Text(
+                                                      line.text,
+                                                      style: TextStyle(
+                                                        fontFamily:
+                                                            'PlusJakartaSans',
+                                                        fontSize: lineFontSize,
+                                                        height: 1.32,
+                                                        fontWeight: isBgLine
+                                                            ? FontWeight.w500
+                                                            : FontWeight.w700,
+                                                        letterSpacing: -0.35,
+                                                        color: isBgLine
+                                                            ? colors
+                                                                .textSecondary
+                                                            : colors
+                                                                .textPrimary,
+                                                        shadows:
+                                                            plainGlowShadows,
                                                       ),
-                                              ),
+                                                    ),
+                                                  )
+                                                : RepaintBoundary(
+                                                    child: AnimatedScale(
+                                                      scale: isActive
+                                                          ? 1.03
+                                                          : 0.985,
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      duration: const Duration(
+                                                        milliseconds: 260,
+                                                      ),
+                                                      curve:
+                                                          Curves.easeOutCubic,
+                                                      child: AnimatedPadding(
+                                                        padding:
+                                                            EdgeInsets.only(
+                                                          left: isActive
+                                                              ? 2.0
+                                                              : 0.0,
+                                                        ),
+                                                        duration:
+                                                            const Duration(
+                                                          milliseconds: 260,
+                                                        ),
+                                                        curve:
+                                                            Curves.easeOutCubic,
+                                                        child: AnimatedOpacity(
+                                                          duration:
+                                                              const Duration(
+                                                            milliseconds: 260,
+                                                          ),
+                                                          curve: Curves
+                                                              .easeOutCubic,
+                                                          opacity: baseOpacity,
+                                                          child:
+                                                              _InlineVocalSegmentsText(
+                                                            text: line.text,
+                                                            baseFontSize:
+                                                                lineFontSize,
+                                                            isLineBg: isBgLine,
+                                                            isActive: isActive,
+                                                            colors: colors,
+                                                            activeShadows:
+                                                                activeLineGlowShadows,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
                                       ),
                                     ),
                                     if (hasInterludeAfter && isActive)

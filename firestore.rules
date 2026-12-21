@@ -148,7 +148,7 @@ service cloud.firestore {
       return data.userId is string &&
              isValidId(data.userId) &&
              isValidBannerKind(data.bannerKind) &&
-             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 350000)) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 500000)) &&
              (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif'])) &&
              (!('bannerBytes' in data) || (data.bannerBytes is bytes && data.bannerBytes.size() <= 820000)) &&
              (!('bannerMimeType' in data) || (data.bannerMimeType is string && data.bannerMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif', 'video/mp4'])) &&
@@ -166,7 +166,7 @@ service cloud.firestore {
              isValidId(data.userId) &&
              (!('requesterDisplayName' in data) || (data.requesterDisplayName is string && data.requesterDisplayName.size() <= 64)) &&
              (!('hasAvatar' in data) || data.hasAvatar is bool) &&
-             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 350000)) &&
+             (!('avatarBytes' in data) || (data.avatarBytes is bytes && data.avatarBytes.size() <= 500000)) &&
              (!('avatarMimeType' in data) || (data.avatarMimeType is string && data.avatarMimeType in ['image/jpeg', 'image/webp', 'image/png', 'image/gif'])) &&
              (!('hasBanner' in data) || data.hasBanner is bool) &&
              (!('bannerKind' in data) || isValidBannerKind(data.bannerKind)) &&

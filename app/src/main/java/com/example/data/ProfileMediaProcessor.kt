@@ -71,14 +71,34 @@ class ProfileMediaProcessor(private val appContext: Context) {
     suspend fun processAvatar(uri: Uri): Result<ProcessedAvatar> = withContext(Dispatchers.IO) {
         runCatching {
             val mime = appContext.contentResolver.getType(uri)?.lowercase().orEmpty()
-            val maybeGif = readRawIfGif(uri, mime, MAX_AVATAR_GIF_BYTES)
-            if (maybeGif != null) {
-                return@runCatching ProcessedAvatar(
-                    bytes = maybeGif,
-                    mimeType = "image/gif",
-                    width = AVATAR_MAX_DIM,
-                    height = AVATAR_MAX_DIM
+            val header = readHeaderBytes(uri, 12)
+            val isGif = mime == "image/gif" || (header != null && isGifMagic(header))
+            if (isGif) {
+                val rawWithin5Mb = readRawUpToLimit(uri, MAX_AVATAR_GIF_INPUT_BYTES)
+                    ?: error("GIF-аватар превышает лимит 5 МБ. Выберите файл поменьше.")
+                if (rawWithin5Mb.size <= MAX_AVATAR_GIF_BYTES) {
+                    return@runCatching ProcessedAvatar(
+                        bytes = rawWithin5Mb,
+                        mimeType = "image/gif",
+                        width = AVATAR_MAX_DIM,
+                        height = AVATAR_MAX_DIM
+                    )
+                }
+                // Optimize heavy GIF (<= 5 MB) into a compact animated GIF89a loop
+                val optimizedGif = GifAvatarOptimizer.optimizeToBudget(
+                    context = appContext,
+                    uri = uri,
+                    maxOutputBytes = MAX_AVATAR_GIF_BYTES
                 )
+                if (optimizedGif != null && optimizedGif.size <= MAX_AVATAR_GIF_BYTES) {
+                    return@runCatching ProcessedAvatar(
+                        bytes = optimizedGif,
+                        mimeType = "image/gif",
+                        width = 160,
+                        height = 160
+                    )
+                }
+                // Guaranteed fallback: save crisp poster frame as WebP so avatar always persists
             }
             val bitmap = decodeScaledBitmap(uri, AVATAR_MAX_DIM)
                 ?: error("Не удалось открыть изображение для аватара.")
@@ -88,7 +108,7 @@ class ProfileMediaProcessor(private val appContext: Context) {
                     val compressed = compressBitmapWithinBudget(
                         bitmap = square,
                         maxBytes = MAX_AVATAR_BYTES
-                    ) ?: error("Файл аватара превышает допустимый размер после сжатия.")
+                    ) ?: error("Не удалось сжать изображение аватара до допустимого размера.")
                     ProcessedAvatar(
                         bytes = compressed.first,
                         mimeType = compressed.second,
@@ -102,6 +122,34 @@ class ProfileMediaProcessor(private val appContext: Context) {
                 bitmap.recycle()
             }
         }
+    }
+
+    private fun readHeaderBytes(uri: Uri, count: Int): ByteArray? {
+        return runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(count)
+                val read = stream.read(buf)
+                if (read > 0) buf.copyOf(read) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun readRawUpToLimit(uri: Uri, maxBytes: Int): ByteArray? {
+        return runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
     }
 
     suspend fun processBanner(uri: Uri): Result<ProcessedBanner> = withContext(Dispatchers.IO) {
@@ -559,37 +607,50 @@ class ProfileMediaProcessor(private val appContext: Context) {
             @Suppress("DEPRECATION")
             Bitmap.CompressFormat.WEBP
         }
-        val mime = "image/webp"
-        for (quality in listOf(88, 76, 64, 52, 40)) {
-            val out = ByteArrayOutputStream()
-            bitmap.compress(format, quality, out)
-            val bytes = out.toByteArray()
-            if (bytes.size <= maxBytes) {
-                return bytes to mime
+        val scales = listOf(1.0f, 0.78f, 0.60f, 0.45f, 0.34f)
+        val qualities = listOf(88, 76, 64, 52, 40, 30)
+        for (scale in scales) {
+            val candidate = if (scale >= 0.99f) {
+                bitmap
+            } else {
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            }
+            try {
+                for (q in qualities) {
+                    val out = ByteArrayOutputStream()
+                    candidate.compress(format, q, out)
+                    val bytes = out.toByteArray()
+                    if (bytes.size <= maxBytes) {
+                        return bytes to "image/webp"
+                    }
+                }
+                for (q in listOf(78, 62, 48)) {
+                    val out = ByteArrayOutputStream()
+                    candidate.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    val bytes = out.toByteArray()
+                    if (bytes.size <= maxBytes) {
+                        return bytes to "image/jpeg"
+                    }
+                }
+            } finally {
+                if (candidate !== bitmap) candidate.recycle()
             }
         }
-        val scaled = Bitmap.createScaledBitmap(
-            bitmap,
-            (bitmap.width * 0.72f).toInt().coerceAtLeast(1),
-            (bitmap.height * 0.72f).toInt().coerceAtLeast(1),
-            true
-        )
-        return try {
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-            val bytes = out.toByteArray()
-            if (bytes.size <= maxBytes) bytes to "image/jpeg" else null
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
-        }
+        return null
     }
 
     companion object {
         const val AVATAR_MAX_DIM = 512
         const val BANNER_PHOTO_MAX_WIDTH = 1280
         const val BANNER_PHOTO_MAX_HEIGHT = 540
-        const val MAX_AVATAR_BYTES = 175_000
-        const val MAX_AVATAR_GIF_BYTES = 340_000
+        const val MAX_AVATAR_BYTES = 340_000
+        const val MAX_AVATAR_GIF_BYTES = 480_000
+        const val MAX_AVATAR_GIF_INPUT_BYTES = 5 * 1024 * 1024 // 5 MB input limit
         const val MAX_BANNER_PHOTO_BYTES = 340_000
         const val MAX_BANNER_GIF_BYTES = 800_000
         const val MAX_VIDEO_BYTES = 700_000L

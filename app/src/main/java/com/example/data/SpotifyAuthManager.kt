@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -77,7 +78,8 @@ class SpotifyAuthManager(private val context: Context) {
     fun isConfigured(): Boolean = getClientId().isNotBlank()
 
     fun isConnected(): Boolean = !prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank() ||
-        !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank()
+        !prefs.getString(KEY_REFRESH_TOKEN, null).isNullOrBlank() ||
+        getImportedPlaylists().isNotEmpty()
 
     fun getDisplayName(): String = prefs.getString(KEY_DISPLAY_NAME, "").orEmpty()
 
@@ -156,12 +158,279 @@ class SpotifyAuthManager(private val context: Context) {
             .apply()
     }
 
+    /**
+     * Imports a public Spotify playlist or album directly from its web embed page
+     * (zero API key or Developer Client ID required).
+     */
+    suspend fun importPlaylistFromUrl(urlOrId: String): Result<Pair<SpotifyPlaylistSummary, List<SpotifyTrackEntry>>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val input = urlOrId.trim()
+                val typeAndId = extractSpotifyEntity(input)
+                    ?: error("Вставьте корректную ссылку на плейлист или альбом Spotify.")
+                val entityType = typeAndId.first // "playlist" or "album"
+                val entityId = typeAndId.second
+                val embedUrl = "https://open.spotify.com/embed/$entityType/$entityId"
+                val html = httpGetRaw(embedUrl)
+                    ?: error("Не удалось открыть веб-страницу Spotify. Проверьте сеть.")
+
+                val nextDataRegex = Regex(
+                    "<script[^>]*id=\"__NEXT_DATA__\"[^>]*>([\\s\\S]*?)</script>",
+                    RegexOption.IGNORE_CASE
+                )
+                val jsonText = nextDataRegex.find(html)?.groupValues?.getOrNull(1)
+                    ?: error("Не удалось разобрать данные плейлиста Spotify.")
+
+                val root = JSONObject(jsonText)
+                val entity = root.optJSONObject("props")
+                    ?.optJSONObject("pageProps")
+                    ?.optJSONObject("state")
+                    ?.optJSONObject("data")
+                    ?.optJSONObject("entity")
+                    ?: error("Плейлист скрыт или изменил формат Spotify.")
+
+                val playlistName = entity.optString("name").trim()
+                    .ifBlank { entity.optString("title").trim() }
+                    .ifBlank { "Spotify ${if (entityType == "album") "Альбом" else "Плейлист"}" }
+
+                val coverSources = entity.optJSONObject("coverArt")?.optJSONArray("sources")
+                val coverUrl = if (coverSources != null && coverSources.length() > 0) {
+                    coverSources.optJSONObject(0)?.optString("url")
+                        ?.takeIf { it.startsWith("https://") }
+                } else {
+                    entity.optJSONArray("images")?.optJSONObject(0)?.optString("url")
+                        ?.takeIf { it.startsWith("https://") }
+                }
+
+                val tracks = parseEmbedEntityTracks(entity, playlistName, coverUrl)
+                if (tracks.isEmpty()) {
+                    error("В этом плейлисте не найдено треков.")
+                }
+
+                val summary = SpotifyPlaylistSummary(
+                    id = "${entityType}_$entityId",
+                    name = playlistName,
+                    trackCount = tracks.size,
+                    imageUrl = coverUrl
+                )
+                saveImportedPlaylist(summary, tracks)
+                summary to tracks
+            }
+        }
+
+    fun getImportedPlaylists(): List<SpotifyPlaylistSummary> {
+        val raw = prefs.getString(KEY_IMPORTED_PLAYLISTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<SpotifyPlaylistSummary>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+                val count = obj.optJSONArray("tracks")?.length() ?: obj.optInt("trackCount", 0)
+                val img = obj.optString("imageUrl").takeIf { it.startsWith("https://") }
+                out.add(SpotifyPlaylistSummary(id, name, count, img))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun getImportedPlaylistTracks(playlistId: String): List<SpotifyTrackEntry> {
+        val raw = prefs.getString(KEY_IMPORTED_PLAYLISTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("id") != playlistId) continue
+                val tracksArr = obj.optJSONArray("tracks") ?: return@runCatching emptyList()
+                val out = ArrayList<SpotifyTrackEntry>(tracksArr.length())
+                for (j in 0 until tracksArr.length()) {
+                    val t = tracksArr.optJSONObject(j) ?: continue
+                    val id = t.optString("id").trim()
+                    val title = t.optString("title").trim()
+                    if (id.isEmpty() || title.isEmpty()) continue
+                    out.add(
+                        SpotifyTrackEntry(
+                            id = id,
+                            title = title,
+                            artist = t.optString("artist").ifBlank { "Spotify Artist" },
+                            album = t.optString("album"),
+                            durationMs = t.optLong("durationMs", 0L).coerceAtLeast(0L),
+                            artworkUrl = t.optString("artworkUrl").takeIf { it.startsWith("https://") },
+                            previewUrl = t.optString("previewUrl").takeIf { it.startsWith("https://") }
+                        )
+                    )
+                }
+                return@runCatching out
+            }
+            emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun removeImportedPlaylist(playlistId: String) {
+        val raw = prefs.getString(KEY_IMPORTED_PLAYLISTS, null) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("id") != playlistId) kept.put(obj)
+            }
+            prefs.edit().putString(KEY_IMPORTED_PLAYLISTS, kept.toString()).apply()
+        }
+    }
+
+    private fun extractSpotifyEntity(raw: String): Pair<String, String>? {
+        val albumMatch = Regex("spotify\\.com/(?:intl-[a-z-]+/)?album/([a-zA-Z0-9]{22})").find(raw)
+        if (albumMatch != null) return "album" to albumMatch.groupValues[1]
+        val uriAlbumMatch = Regex("spotify:album:([a-zA-Z0-9]{22})").find(raw)
+        if (uriAlbumMatch != null) return "album" to uriAlbumMatch.groupValues[1]
+
+        val plMatch = Regex("spotify\\.com/(?:intl-[a-z-]+/)?playlist/([a-zA-Z0-9]{22})").find(raw)
+        if (plMatch != null) return "playlist" to plMatch.groupValues[1]
+        val uriPlMatch = Regex("spotify:playlist:([a-zA-Z0-9]{22})").find(raw)
+        if (uriPlMatch != null) return "playlist" to uriPlMatch.groupValues[1]
+
+        val rawIdMatch = Regex("^([a-zA-Z0-9]{22})$").find(raw)
+        if (rawIdMatch != null) return "playlist" to rawIdMatch.groupValues[1]
+        return null
+    }
+
+    private fun parseEmbedEntityTracks(
+        entity: JSONObject,
+        albumFallback: String,
+        coverFallback: String?
+    ): List<SpotifyTrackEntry> {
+        val out = ArrayList<SpotifyTrackEntry>()
+        val trackList = entity.optJSONArray("trackList")
+        if (trackList != null && trackList.length() > 0) {
+            for (i in 0 until trackList.length()) {
+                val item = trackList.optJSONObject(i) ?: continue
+                val title = item.optString("title").trim()
+                if (title.isEmpty()) continue
+                val artist = item.optString("subtitle").trim()
+                    .replace('\u00A0', ' ')
+                    .ifBlank { "Spotify Artist" }
+                val uri = item.optString("uri").trim()
+                val id = uri.substringAfterLast(':').ifBlank { "sp_${i}_${title.hashCode()}" }
+                val durMs = item.optLong("duration", 0L).coerceAtLeast(0L)
+                val preview = item.optJSONObject("audioPreview")?.optString("url")
+                    ?.takeIf { it.startsWith("https://") }
+                out.add(
+                    SpotifyTrackEntry(
+                        id = id,
+                        title = title,
+                        artist = artist,
+                        album = albumFallback,
+                        durationMs = durMs,
+                        artworkUrl = coverFallback,
+                        previewUrl = preview
+                    )
+                )
+            }
+            if (out.isNotEmpty()) return out
+        }
+
+        val tracksItems = entity.optJSONObject("tracks")?.optJSONArray("items")
+            ?: entity.optJSONArray("tracks")
+            ?: return out
+        for (i in 0 until tracksItems.length()) {
+            val wrap = tracksItems.optJSONObject(i) ?: continue
+            val t = wrap.optJSONObject("track") ?: wrap
+            val title = t.optString("name").trim()
+            if (title.isEmpty()) continue
+            val id = t.optString("id").trim().ifBlank { "sp_${i}_${title.hashCode()}" }
+            val artistsArr = t.optJSONArray("artists")
+            val artist = buildString {
+                if (artistsArr != null) {
+                    for (a in 0 until artistsArr.length()) {
+                        val n = artistsArr.optJSONObject(a)?.optString("name")?.trim().orEmpty()
+                        if (n.isNotEmpty()) {
+                            if (isNotEmpty()) append(", ")
+                            append(n)
+                        }
+                    }
+                }
+            }.ifBlank { "Spotify Artist" }
+            val album = t.optJSONObject("album")?.optString("name")?.trim().orEmpty().ifBlank { albumFallback }
+            val artUrl = t.optJSONObject("album")?.optJSONArray("images")?.optJSONObject(0)
+                ?.optString("url")?.takeIf { it.startsWith("https://") } ?: coverFallback
+            val durMs = t.optLong("duration_ms", 0L).coerceAtLeast(0L)
+            val preview = t.optString("preview_url").takeIf { it.startsWith("https://") }
+            out.add(SpotifyTrackEntry(id, title, artist, album, durMs, artUrl, preview))
+        }
+        return out
+    }
+
+    private fun saveImportedPlaylist(summary: SpotifyPlaylistSummary, tracks: List<SpotifyTrackEntry>) {
+        val existing = runCatching {
+            JSONArray(prefs.getString(KEY_IMPORTED_PLAYLISTS, "[]"))
+        }.getOrElse { JSONArray() }
+        val updated = JSONArray()
+        val entryObj = JSONObject().apply {
+            put("id", summary.id)
+            put("name", summary.name)
+            put("trackCount", tracks.size)
+            put("imageUrl", summary.imageUrl ?: "")
+            val tArr = JSONArray()
+            for (t in tracks) {
+                tArr.put(
+                    JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("album", t.album)
+                        put("durationMs", t.durationMs)
+                        put("artworkUrl", t.artworkUrl ?: "")
+                        put("previewUrl", t.previewUrl ?: "")
+                    }
+                )
+            }
+            put("tracks", tArr)
+        }
+        updated.put(entryObj)
+        for (i in 0 until existing.length()) {
+            val obj = existing.optJSONObject(i) ?: continue
+            if (obj.optString("id") != summary.id && updated.length() < 20) {
+                updated.put(obj)
+            }
+        }
+        prefs.edit().putString(KEY_IMPORTED_PLAYLISTS, updated.toString()).apply()
+    }
+
+    private fun httpGetRaw(urlStr: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 9000
+                readTimeout = 10000
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                )
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json")
+            }
+            if (conn.responseCode !in 200..299) return null
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     suspend fun getPlaylists(): List<SpotifyPlaylistSummary> = withContext(Dispatchers.IO) {
-        val token = ensureValidAccessToken() ?: return@withContext emptyList()
+        val imported = getImportedPlaylists()
+        val token = ensureValidAccessToken()
+        if (token == null) return@withContext imported
         val raw = apiGet("https://api.spotify.com/v1/me/playlists?limit=30", token)
-            ?: return@withContext emptyList()
-        val items = JSONObject(raw).optJSONArray("items") ?: return@withContext emptyList()
-        val out = ArrayList<SpotifyPlaylistSummary>(items.length())
+            ?: return@withContext imported
+        val items = JSONObject(raw).optJSONArray("items") ?: return@withContext imported
+        val out = ArrayList<SpotifyPlaylistSummary>(items.length() + imported.size)
+        out.addAll(imported)
         for (i in 0 until items.length()) {
             val obj = items.optJSONObject(i) ?: continue
             val id = obj.optString("id").trim()
@@ -180,6 +449,9 @@ class SpotifyAuthManager(private val context: Context) {
     }
 
     suspend fun getPlaylistTracks(playlistId: String): List<SpotifyTrackEntry> = withContext(Dispatchers.IO) {
+        if (playlistId.startsWith("playlist_") || playlistId.startsWith("album_")) {
+            return@withContext getImportedPlaylistTracks(playlistId)
+        }
         val token = ensureValidAccessToken() ?: return@withContext emptyList()
         val safeId = URLEncoder.encode(playlistId.trim(), "UTF-8")
         val raw = apiGet("https://api.spotify.com/v1/playlists/$safeId/tracks?limit=50", token)
@@ -317,5 +589,6 @@ class SpotifyAuthManager(private val context: Context) {
         private const val KEY_DISPLAY_NAME = "display_name"
         private const val KEY_PKCE_VERIFIER = "pkce_verifier"
         private const val KEY_OAUTH_STATE = "oauth_state"
+        private const val KEY_IMPORTED_PLAYLISTS = "imported_playlists_v1"
     }
 }

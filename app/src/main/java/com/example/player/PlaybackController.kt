@@ -72,25 +72,12 @@ class PlaybackController(context: Context) {
 
     var onTrackStarted: ((String) -> Unit)? = null
     var onTrackTransitionForSleep: (() -> Boolean)? = null
-    @Volatile
     var crossfadeSec: Int = 0
-    private var fadeJob: Job? = null
-
-    private fun runFadeIn(durationSec: Int) {
-        fadeJob?.cancel()
-        val steps = 16
-        val totalMs = (durationSec.coerceIn(1, 12) * 500L).coerceAtMost(3000L)
-        fadeJob = scope.launch {
-            for (i in 1..steps) {
-                val progress = i.toFloat() / steps.toFloat()
-                // Equal-power sin curve matching Rust compute_crossfade_gains
-                val gain = kotlin.math.sin(progress * Math.PI * 0.5).toFloat().coerceIn(0f, 1f)
-                setFadeVolume(gain)
-                delay((totalMs / steps).coerceAtLeast(16L))
-            }
-            setFadeVolume(1.0f)
+        set(value) {
+            val safe = value.coerceIn(0, 12)
+            field = safe
+            AziPlaybackService.applyCrossfadeSec(safe)
         }
-    }
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -107,11 +94,9 @@ class PlaybackController(context: Context) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 val stoppedForSleep = onTrackTransitionForSleep?.invoke() == true
                 if (stoppedForSleep) {
+                    AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
                     controller?.pause()
                     return
-                }
-                if (crossfadeSec > 0) {
-                    runFadeIn(crossfadeSec)
                 }
             }
             if (!newId.isNullOrBlank() && newId != lastReportedTrackKey) {
@@ -122,6 +107,19 @@ class PlaybackController(context: Context) {
     }
 
     init {
+        AziPlaybackService.onShouldBlockCrossfadeForSleep = {
+            val shouldStop = onTrackTransitionForSleep?.invoke() == true
+            shouldStop
+        }
+        AziPlaybackService.onCrossfadeCompleted = { newMediaId ->
+            scope.launch {
+                if (newMediaId.isNotBlank() && newMediaId != lastReportedTrackKey) {
+                    lastReportedTrackKey = newMediaId
+                    onTrackStarted?.invoke(newMediaId)
+                }
+                controller?.let { syncFromPlayer(it) }
+            }
+        }
         connect()
     }
 
@@ -168,6 +166,7 @@ class PlaybackController(context: Context) {
                 buildMediaItems(tracks)
             }
             withController { player ->
+                AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
                 val startKey = tracks[startIndex].trackKey
                 listenTracker = ListenAttemptTracker(
                     trackKey = startKey,
@@ -221,6 +220,7 @@ class PlaybackController(context: Context) {
     }
 
     fun pausePlayback() {
+        AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
         withController { player ->
             player.pause()
         }
@@ -235,6 +235,7 @@ class PlaybackController(context: Context) {
     fun setPlaybackSpeed(speed: Float) {
         val safe = speed.coerceIn(0.5f, 2.0f)
         desiredSpeed = safe
+        AziPlaybackService.applyPlaybackParams(desiredSpeed, desiredPitch)
         withController { player ->
             player.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
             syncFromPlayer(player)
@@ -245,6 +246,7 @@ class PlaybackController(context: Context) {
     fun setPlaybackPitch(pitch: Float) {
         val safe = pitch.coerceIn(0.5f, 2.0f)
         desiredPitch = safe
+        AziPlaybackService.applyPlaybackParams(desiredSpeed, desiredPitch)
         withController { player ->
             player.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
             syncFromPlayer(player)
@@ -253,6 +255,7 @@ class PlaybackController(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
+        AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
         withController { player ->
             val currentPos = player.currentPosition.coerceAtLeast(0L)
             val safe = positionMs.coerceIn(0L, player.duration.coerceAtLeast(0L))
@@ -278,6 +281,7 @@ class PlaybackController(context: Context) {
     }
 
     fun skipNext() {
+        AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
         withController { player ->
             player.volume = 1.0f
             if (player.hasNextMediaItem()) {
@@ -290,6 +294,7 @@ class PlaybackController(context: Context) {
     }
 
     fun skipPrevious(forcePreviousTrack: Boolean = false) {
+        AziPlaybackService.cancelActiveCrossfade(restoreVolume = true)
         withController { player ->
             player.volume = 1.0f
             if (!forcePreviousTrack && player.currentPosition > 3500L) {
@@ -448,6 +453,8 @@ class PlaybackController(context: Context) {
     fun release() {
         queueJob?.cancel()
         stopPositionTicker()
+        AziPlaybackService.onShouldBlockCrossfadeForSleep = null
+        AziPlaybackService.onCrossfadeCompleted = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null

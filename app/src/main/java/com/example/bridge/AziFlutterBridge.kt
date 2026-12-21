@@ -113,7 +113,13 @@ class AziFlutterBridge(
     }
     private val audioEffects = AziAudioEffectsManager(appContext).also { fx ->
         playbackController.crossfadeSec = fx.crossfadeSec
+        AziPlaybackService.applyCrossfadeSec(fx.crossfadeSec)
         AziPlaybackService.applySkipSilence(fx.skipSilenceEnabled)
+        AziPlaybackService.onActiveSessionChanged = { newSessionId ->
+            scope.launch {
+                audioEffects.attachSessionIfNeeded(newSessionId)
+            }
+        }
     }
     private val mediaProcessor = ProfileMediaProcessor(appContext)
     private val syncLrcClient = SyncLrcClient(File(appContext.filesDir, "lyrics_cache"))
@@ -1703,7 +1709,7 @@ class AziFlutterBridge(
                     ).onSuccess {
                         result.success(mapOf("status" to "success"))
                     }.onFailure { err ->
-                        result.success(mapOf("status" to "error", "message" to (err.localizedMessage ?: "Ошибка шифрования/отправки")))
+                        result.success(mapOf("status" to "error", "message" to formatChatError(err, "Ошибка шифрования/отправки")))
                     }
                 }
             }
@@ -1825,7 +1831,8 @@ class AziFlutterBridge(
                 }
                 scope.launch {
                     cRepo.toggleReaction(uid, chatId, messageId, reactionValue)
-                    result.success(true)
+                        .onSuccess { result.success(true) }
+                        .onFailure { result.success(false) }
                 }
             }
             "pickAndSubmitCustomEmoji" -> {
@@ -2313,19 +2320,61 @@ class AziFlutterBridge(
             "playOnlineTrack" -> {
                 val onlineId = call.argument<String>("onlineId").orEmpty()
                 val source = call.argument<String>("source").orEmpty()
-                val idx = onlineTracksCache.indexOfFirst { it.trackId == onlineId && (source.isEmpty() || it.source == source) }
-                if (idx >= 0) {
-                    val queue = onlineTracksCache.map { it.toAudioTrack() }
-                    trackByKey = trackByKey + queue.associateBy { it.trackKey }
-                    playbackController.playQueue(queue, idx, 0L, autoPlay = true)
-                    emitState()
-                    result.success(true)
-                } else {
-                    val directUrl = call.argument<String>("streamUrl").orEmpty()
-                    if (directUrl.startsWith("https://")) {
+                val rawStream = call.argument<String>("streamUrl").orEmpty()
+                scope.launch {
+                    val idx = onlineTracksCache.indexOfFirst { it.trackId == onlineId && (source.isEmpty() || it.source == source) }
+                    if (idx >= 0) {
+                        val target = onlineTracksCache[idx]
+                        val resolvedUrl = if (target.source == "youtube" || target.streamUrl.startsWith("yt:")) {
+                            onlineMusicClient.resolveYoutubeStreamUrl(target.trackId)
+                                ?: run {
+                                    result.success(false)
+                                    return@launch
+                                }
+                        } else {
+                            target.streamUrl
+                        }
+                        val queue = onlineTracksCache.mapIndexed { i, item ->
+                            if (i == idx) {
+                                item.toAudioTrack(resolvedUrl)
+                            } else if (item.streamUrl.startsWith("https://")) {
+                                item.toAudioTrack(item.streamUrl)
+                            } else {
+                                item.toAudioTrack(resolvedUrl)
+                            }
+                        }
+                        val playableQueue = if (target.source == "youtube") listOf(target.toAudioTrack(resolvedUrl)) else queue
+                        val startIdx = if (target.source == "youtube") 0 else idx
+                        trackByKey = trackByKey + playableQueue.associateBy { it.trackKey }
+                        playbackController.playQueue(playableQueue, startIdx, 0L, autoPlay = true)
+                        emitState()
+                        result.success(true)
+                    } else if (rawStream.startsWith("yt:") || source == "youtube") {
+                        val vid = rawStream.removePrefix("yt:").ifBlank { onlineId }
+                        val resolvedUrl = onlineMusicClient.resolveYoutubeStreamUrl(vid)
+                        if (resolvedUrl.isNullOrBlank()) {
+                            result.success(false)
+                            return@launch
+                        }
                         val single = AudioTrack(
-                            id = -kotlin.math.abs(directUrl.hashCode().toLong()).coerceAtLeast(1L),
-                            contentUri = directUrl,
+                            id = -kotlin.math.abs("youtube:$vid".hashCode().toLong()).coerceAtLeast(1L),
+                            contentUri = resolvedUrl,
+                            title = call.argument<String>("title").orEmpty().ifBlank { "YouTube-трек" },
+                            artist = call.argument<String>("artist").orEmpty().ifBlank { "YouTube" },
+                            album = call.argument<String>("album").orEmpty(),
+                            durationMs = (call.argument<Number>("durationMs"))?.toLong() ?: 0L,
+                            albumArtUri = call.argument<String>("albumArtUri"),
+                            mimeType = "audio/mp4",
+                            bitrateKbps = 160
+                        )
+                        trackByKey = trackByKey + (single.trackKey to single)
+                        playbackController.playQueue(listOf(single), 0, 0L, autoPlay = true)
+                        emitState()
+                        result.success(true)
+                    } else if (rawStream.startsWith("https://")) {
+                        val single = AudioTrack(
+                            id = -kotlin.math.abs(rawStream.hashCode().toLong()).coerceAtLeast(1L),
+                            contentUri = rawStream,
                             title = call.argument<String>("title").orEmpty().ifBlank { "Онлайн-трек" },
                             artist = call.argument<String>("artist").orEmpty().ifBlank { "Azi Stream" },
                             album = call.argument<String>("album").orEmpty(),
@@ -2343,7 +2392,66 @@ class AziFlutterBridge(
                     }
                 }
             }
-            // === Spotify Web API OAuth2 PKCE ===
+            // === Spotify Web Import (Zero Key) & Optional OAuth2 PKCE ===
+            "importSpotifyPlaylist" -> {
+                val url = call.argument<String>("url").orEmpty()
+                scope.launch {
+                    spotifyAuth.importPlaylistFromUrl(url)
+                        .onSuccess { (summary, tracks) ->
+                            emitState()
+                            result.success(
+                                mapOf(
+                                    "status" to "success",
+                                    "playlist" to summary.toBridgeMap(),
+                                    "tracks" to tracks.map { it.toBridgeMap() }
+                                )
+                            )
+                        }
+                        .onFailure { err ->
+                            result.success(
+                                mapOf(
+                                    "status" to "error",
+                                    "message" to (err.localizedMessage ?: "Не удалось импортировать плейлист Spotify.")
+                                )
+                            )
+                        }
+                }
+            }
+            "removeSpotifyPlaylist" -> {
+                val pid = call.argument<String>("playlistId").orEmpty()
+                spotifyAuth.removeImportedPlaylist(pid)
+                emitState()
+                result.success(true)
+            }
+            "playSpotifyTrack" -> {
+                val title = call.argument<String>("title").orEmpty()
+                val artist = call.argument<String>("artist").orEmpty()
+                val durationMs = (call.argument<Number>("durationMs"))?.toLong() ?: 0L
+                val artworkUrl = call.argument<String>("artworkUrl")
+                scope.launch {
+                    val resolved = onlineMusicClient.resolveBestPlayableTrack(artist, title, durationMs)
+                    if (resolved == null) {
+                        result.success(mapOf("status" to "error", "message" to "Не удалось найти аудиопоток для «$title»."))
+                        return@launch
+                    }
+                    val (meta, url) = resolved
+                    val track = meta.copy(
+                        title = title.ifBlank { meta.title },
+                        artist = artist.ifBlank { meta.artist },
+                        artworkUrl = artworkUrl?.takeIf { it.startsWith("https://") } ?: meta.artworkUrl
+                    ).toAudioTrack(url)
+                    trackByKey = trackByKey + (track.trackKey to track)
+                    playbackController.playQueue(listOf(track), 0, 0L, autoPlay = true)
+                    emitState()
+                    result.success(
+                        mapOf(
+                            "status" to "success",
+                            "source" to meta.source,
+                            "title" to track.title
+                        )
+                    )
+                }
+            }
             "setSpotifyClientId" -> {
                 spotifyAuth.setClientId(call.argument<String>("clientId").orEmpty())
                 emitState()
@@ -3107,6 +3215,7 @@ class AziFlutterBridge(
     fun release() {
         runCatching { appContext.contentResolver.unregisterContentObserver(volumeObserver) }
         clearSleepTimerInternal(restoreVolume = false)
+        AziPlaybackService.onActiveSessionChanged = null
         audioEffects.releaseEffects()
         videoBannerManager.releaseAll()
         screenShareManager?.release()

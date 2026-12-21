@@ -1968,74 +1968,33 @@ class _SpinnerPainter extends CustomPainter {
 
     final double tau = math.pi * 2.0;
     final double theta = progress * tau;
-    final double breathe = 0.5 + 0.5 * math.sin(theta * 2.0);
-    final double elasticSweep =
-        0.55 + math.pow(math.sin(progress * math.pi), 1.35) * 3.1;
-    final double elasticStroke = strokeWidth * (0.84 + 0.30 * breathe);
+    // Periodic C-infinity breathing sweep so value and velocity match seamlessly on wrap.
+    final double breathe = 0.5 - 0.5 * math.cos(theta);
+    final double sweep = 0.95 + breathe * 1.95;
+    final double startAngle = theta - math.pi * 0.5;
 
-    // Subtle track ring
+    // Minimalist subtle track ring
     canvas.drawCircle(
       center,
       radius,
       Paint()
-        ..color = color.withValues(alpha: 0.14)
+        ..color = color.withValues(alpha: 0.12)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth * 0.72,
+        ..strokeWidth = strokeWidth * 0.85,
     );
 
-    // Elastic leading arc with breathing thickness
-    final double startAngle =
-        theta * 1.15 - math.sin(theta) * 0.65 - math.pi * 0.5;
+    // Single crisp infinite rotating arc with smooth round caps
     canvas.drawArc(
       rect,
       startAngle,
-      elasticSweep,
+      sweep,
       false,
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = elasticStroke
+        ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round,
     );
-
-    // Soft secondary counter-arc for depth
-    canvas.drawArc(
-      rect,
-      startAngle + elasticSweep + 0.55,
-      0.42 + 0.25 * (1.0 - breathe),
-      false,
-      Paint()
-        ..color = color.withValues(alpha: 0.38)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth * 0.68
-        ..strokeCap = StrokeCap.round,
-    );
-
-    // Orbiting glowing head dot + trailing tail dots
-    final double headAngle = startAngle + elasticSweep;
-    for (int i = 3; i >= 0; i--) {
-      final double dotAngle = headAngle - i * 0.26;
-      final Offset dotPos = Offset(
-        center.dx + math.cos(dotAngle) * radius,
-        center.dy + math.sin(dotAngle) * radius,
-      );
-      final double dotR = i == 0
-          ? elasticStroke * 0.78
-          : elasticStroke * (0.58 - i * 0.11);
-      final double dotAlpha = i == 0 ? 1.0 : (0.58 - i * 0.15).clamp(0.12, 1.0);
-      if (i == 0) {
-        canvas.drawCircle(
-          dotPos,
-          dotR * 1.9,
-          Paint()..color = color.withValues(alpha: 0.28),
-        );
-      }
-      canvas.drawCircle(
-        dotPos,
-        math.max(0.8, dotR),
-        Paint()..color = color.withValues(alpha: dotAlpha),
-      );
-    }
   }
 
   @override
@@ -2399,8 +2358,8 @@ class _AziSheetFrameState extends State<AziSheetFrame>
     _slideCtrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 230),
-          curve: Curves.easeInCubic,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeInOutCubic,
         )
         .whenComplete(() {
       if (mounted) widget.onClose();
@@ -2435,16 +2394,15 @@ class _AziSheetFrameState extends State<AziSheetFrame>
           child: AnimatedBuilder(
             animation: _slideCtrl,
             builder: (context, child) {
-              final p = _slideCtrl.value.clamp(0.0, 1.04);
-              final fade = p.clamp(0.0, 1.0);
-              final scale = 0.96 + (fade * 0.04);
+              final p = _slideCtrl.value.clamp(0.0, 1.0);
+              final scale = 0.965 + (p * 0.035);
               return Transform.translate(
-                offset: Offset(0, (1.0 - p) * 260),
+                offset: Offset(0, (1.0 - p) * 210),
                 child: Transform.scale(
                   scale: scale,
                   alignment: Alignment.bottomCenter,
                   child: Opacity(
-                    opacity: fade,
+                    opacity: p,
                     child: child,
                   ),
                 ),
@@ -2745,8 +2703,8 @@ class _AziModalFrameState extends State<AziModalFrame>
     _ctrl
         .animateTo(
           0.0,
-          duration: const Duration(milliseconds: 195),
-          curve: Curves.easeInCubic,
+          duration: const Duration(milliseconds: 190),
+          curve: Curves.easeInOutCubic,
         )
         .whenComplete(() {
       if (mounted) widget.onClose();
@@ -2760,19 +2718,18 @@ class _AziModalFrameState extends State<AziModalFrame>
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (context, child) {
-        final p = _ctrl.value.clamp(0.0, 1.04);
-        final fade = p.clamp(0.0, 1.0);
+        final p = _ctrl.value.clamp(0.0, 1.0);
         return ColoredBox(
-          color: colors.scrim.withValues(alpha: colors.scrim.a * fade),
+          color: colors.scrim.withValues(alpha: colors.scrim.a * p),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _handleClose,
             child: Center(
               child: Transform.translate(
-                offset: Offset(0, (1.0 - p) * 20),
+                offset: Offset(0, (1.0 - p) * 16),
                 child: Transform.scale(
-                  scale: 0.91 + p * 0.09,
-                  child: Opacity(opacity: fade, child: child),
+                  scale: 0.94 + p * 0.06,
+                  child: Opacity(opacity: p, child: child),
                 ),
               ),
             ),

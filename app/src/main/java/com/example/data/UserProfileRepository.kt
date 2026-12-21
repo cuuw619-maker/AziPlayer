@@ -539,8 +539,14 @@ class UserProfileRepository(
 
             if (isChiefAdmin) {
                 val mediaRef = db.collection("profileMedia").document(uid)
-                val mediaSnap = mediaRef.get().await()
-                if (!mediaSnap.exists()) {
+                val mediaSnap = try {
+                    mediaRef.get().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (mediaSnap == null || !mediaSnap.exists()) {
                     batch.set(
                         mediaRef,
                         mapOf(
@@ -575,11 +581,17 @@ class UserProfileRepository(
 
             // Regular user: upload to moderation queue; old approved profileMedia stays untouched for others
             val pendingRef = db.collection("pendingProfileMedia").document(uid)
-            val existingPending = pendingRef.get().await()
-            val hasBannerPending = existingPending.exists() && existingPending.getBoolean("hasBanner") == true
+            val existingPending = try {
+                pendingRef.get().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val hasBannerPending = existingPending != null && existingPending.exists() && existingPending.getBoolean("hasBanner") == true
             val safeDisplay = displayName.trim().ifBlank { "Слушатель" }.take(64)
 
-            if (!existingPending.exists()) {
+            if (existingPending == null || !existingPending.exists()) {
                 batch.set(
                     pendingRef,
                     mapOf(

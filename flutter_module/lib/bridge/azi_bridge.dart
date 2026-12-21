@@ -3680,6 +3680,78 @@ class AziBridgeController extends ChangeNotifier {
     }
   }
 
+  Future<(SpotifyPlaylistItem?, List<SpotifyTrackItem>, String?)>
+  importSpotifyPlaylist(String urlOrId) async {
+    try {
+      final res = await _commands.invokeMethod<Map<Object?, Object?>>(
+        'importSpotifyPlaylist',
+        <String, Object?>{'url': urlOrId},
+      );
+      if (res == null) {
+        return (null, const <SpotifyTrackItem>[], 'Пустой ответ от Spotify.');
+      }
+      if (res['status'] == 'success') {
+        final plRaw = res['playlist'];
+        final pl = plRaw is Map<Object?, Object?>
+            ? SpotifyPlaylistItem.fromMap(plRaw)
+            : null;
+        final tracksRaw = res['tracks'];
+        final tracks = tracksRaw is List<Object?>
+            ? tracksRaw
+                .whereType<Map<Object?, Object?>>()
+                .map(SpotifyTrackItem.fromMap)
+                .toList(growable: false)
+            : const <SpotifyTrackItem>[];
+        return (pl, tracks, null);
+      }
+      return (
+        null,
+        const <SpotifyTrackItem>[],
+        res['message']?.toString() ?? 'Не удалось импортировать плейлист.',
+      );
+    } catch (e) {
+      return (null, const <SpotifyTrackItem>[], 'Ошибка импорта Spotify.');
+    }
+  }
+
+  Future<bool> removeSpotifyPlaylist(String playlistId) async {
+    try {
+      return (await _commands.invokeMethod<bool>(
+            'removeSpotifyPlaylist',
+            <String, Object?>{'playlistId': playlistId},
+          )) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<(bool, String?, String?)> playSpotifyTrack(
+    SpotifyTrackItem track,
+  ) async {
+    try {
+      final res = await _commands.invokeMethod<Map<Object?, Object?>>(
+        'playSpotifyTrack',
+        <String, Object?>{
+          'title': track.title,
+          'artist': track.artist,
+          'durationMs': track.durationMs,
+          'artworkUrl': track.artworkUrl,
+        },
+      );
+      if (res != null && res['status'] == 'success') {
+        return (true, res['source']?.toString(), null);
+      }
+      return (
+        false,
+        null,
+        res?['message']?.toString() ?? 'Аудиопоток не найден.',
+      );
+    } catch (_) {
+      return (false, null, 'Ошибка поиска аудиопотока.');
+    }
+  }
+
   // === Real MediaProjection Screen Sharing ===
   Future<bool> startScreenShare() async {
     try {

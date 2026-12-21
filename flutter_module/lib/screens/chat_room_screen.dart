@@ -7,6 +7,7 @@ import '../theme/azi_studio_theme.dart';
 import '../widgets/azi_studio_icons.dart';
 import '../widgets/azi_studio_ui.dart';
 import '../widgets/azi_svg_icons.dart';
+import '../widgets/open_sticker_catalog.dart';
 
 class ChatRoomScreen extends StatefulWidget {
   const ChatRoomScreen({
@@ -40,20 +41,24 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   final ScrollController _scrollCtrl = ScrollController();
 
   String? _errorText;
-  bool _sending = false;
   int _lastMsgCount = 0;
+  final List<_PendingOutgoingMsg> _pendingMsgs = <_PendingOutgoingMsg>[];
 
   // In-tree overlays (pure WidgetsApp, zero Material dialogs/sheets)
   String? _safetyFingerprint;
   bool _copiedFingerprint = false;
   ChatMessageItem? _videoMessage;
   ChatMessageItem? _reactionTarget;
+  Offset? _reactionAnchor;
+  bool _showFullReactionSheet = false;
+  bool _showStickerPicker = false;
   ChatMessageItem? _reportTarget;
 
   bool get _hasOverlay =>
       _safetyFingerprint != null ||
       _videoMessage != null ||
       _reactionTarget != null ||
+      _showStickerPicker ||
       _reportTarget != null;
 
   @override
@@ -78,8 +83,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     setState(() {
       if (_reportTarget != null) {
         _reportTarget = null;
+      } else if (_showFullReactionSheet) {
+        _showFullReactionSheet = false;
+        _reactionTarget = null;
+        _reactionAnchor = null;
       } else if (_reactionTarget != null) {
         _reactionTarget = null;
+        _reactionAnchor = null;
+      } else if (_showStickerPicker) {
+        _showStickerPicker = false;
       } else if (_videoMessage != null) {
         _videoMessage = null;
       } else if (_safetyFingerprint != null) {
@@ -88,14 +100,32 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     });
   }
 
-  Future<void> _sendText() async {
-    final text = _msgCtrl.text.trim();
-    if (text.isEmpty || _sending) return;
+  Future<void> _sendText({String? overrideText, String? retryLocalId}) async {
+    final text = (overrideText ?? _msgCtrl.text).trim();
+    if (text.isEmpty) return;
+
+    final localId =
+        retryLocalId ?? 'local_${DateTime.now().microsecondsSinceEpoch}';
     setState(() {
-      _sending = true;
       _errorText = null;
+      if (retryLocalId == null) {
+        _msgCtrl.clear();
+        _pendingMsgs.add(
+          _PendingOutgoingMsg(localId: localId, text: text, failed: false),
+        );
+      } else {
+        final idx = _pendingMsgs.indexWhere((m) => m.localId == retryLocalId);
+        if (idx >= 0) {
+          _pendingMsgs[idx] = _PendingOutgoingMsg(
+            localId: localId,
+            text: text,
+            failed: false,
+          );
+        }
+      }
     });
-    _msgCtrl.clear();
+    _scrollToBottomSoon();
+
     final err = await widget.bridge.sendChatTextMessage(
       chatId: widget.chatId,
       peerUid: widget.peerUid,
@@ -103,8 +133,46 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     );
     if (!mounted) return;
     setState(() {
-      _sending = false;
-      _errorText = err;
+      if (err == null) {
+        _pendingMsgs.removeWhere((m) => m.localId == localId);
+      } else {
+        final idx = _pendingMsgs.indexWhere((m) => m.localId == localId);
+        if (idx >= 0) {
+          _pendingMsgs[idx] = _PendingOutgoingMsg(
+            localId: localId,
+            text: text,
+            failed: true,
+            error: err,
+          );
+        }
+        _errorText = err;
+      }
+    });
+  }
+
+  void _scrollToBottomSoon() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  Future<void> _sendOpenSticker(OpenStickerItem item) async {
+    setState(() => _showStickerPicker = false);
+    await _sendText(overrideText: encodeStickerMessage(item));
+  }
+
+  void _openReactionMenu(ChatMessageItem msg, Offset globalTapPos) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _reactionTarget = msg;
+      _reactionAnchor = globalTapPos;
+      _showFullReactionSheet = false;
     });
   }
 
@@ -364,7 +432,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
-                                        'Отправляйте текст, голосовые или короткие видео. Зажмите сообщение для реакции или жалобы.',
+                                        'Отправляйте текст, стикеры, голосовые или короткие видео. Нажмите на сообщение для реакции.',
                                         textAlign: TextAlign.center,
                                         style: type.body.copyWith(
                                           color: colors.textSecondary,
@@ -379,8 +447,24 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                 physics: const BouncingScrollPhysics(),
                                 padding:
                                     const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                                itemCount: messages.length,
+                                itemCount: messages.length + _pendingMsgs.length,
                                 itemBuilder: (context, idx) {
+                                  if (idx >= messages.length) {
+                                    final pending =
+                                        _pendingMsgs[idx - messages.length];
+                                    return _PendingMessageBubble(
+                                      item: pending,
+                                      onRetry: () => _sendText(
+                                        overrideText: pending.text,
+                                        retryLocalId: pending.localId,
+                                      ),
+                                      onDismiss: () => setState(
+                                        () => _pendingMsgs.removeWhere(
+                                          (m) => m.localId == pending.localId,
+                                        ),
+                                      ),
+                                    );
+                                  }
                                   final msg = messages[idx];
                                   final isMine =
                                       msg.senderUid == state.currentUid;
@@ -391,9 +475,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                       state: state,
                                       message: msg,
                                       isMine: isMine,
-                                      onLongPress: () => setState(
-                                        () => _reactionTarget = msg,
-                                      ),
+                                      onTapBubble: (pos) =>
+                                          _openReactionMenu(msg, pos),
                                       onOpenVideo: () {
                                         if (msg.mediaB64.isNotEmpty) {
                                           setState(() => _videoMessage = msg);
@@ -462,33 +545,40 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                               'Отправить короткое видео (до 14 с)',
                                           onPressed: _pickAndSendVideo,
                                         ),
+                                  AziIconButton(
+                                    icon: AziIconKind.emoji,
+                                    semanticsLabel: 'Открыть стикеры',
+                                    visualSize: 38,
+                                    iconSize: 20,
+                                    onPressed: () => setState(
+                                      () => _showStickerPicker = true,
+                                    ),
+                                  ),
                                   Expanded(
                                     child: AziTextField(
                                       controller: _msgCtrl,
-                                      placeholder: 'Зашифрованное сообщение...',
+                                      placeholder: 'Сообщение...',
                                       minLines: 1,
                                       maxLines: 4,
                                       onSubmitted: (_) => _sendText(),
                                     ),
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 2),
                                   AziIconButton(
                                     icon: AziIconKind.mic,
                                     semanticsLabel: 'Голосовое сообщение',
+                                    visualSize: 38,
+                                    iconSize: 20,
                                     onPressed: _toggleVoiceRecord,
                                   ),
                                   AziIconButton(
                                     icon: AziIconKind.arrowUp,
                                     semanticsLabel: 'Отправить',
-                                    backgroundColor: _sending
-                                        ? colors.panelElevated
-                                        : colors.accent,
-                                    color: _sending
-                                        ? colors.textMuted
-                                        : colors.onAccent,
+                                    backgroundColor: colors.accent,
+                                    color: colors.onAccent,
                                     visualSize: 40,
                                     borderRadius: 20,
-                                    onPressed: _sending ? null : _sendText,
+                                    onPressed: _sendText,
                                   ),
                                 ],
                               ),
@@ -581,16 +671,79 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                     ),
                   ),
 
-                // Overlay: Long-press Reactions & Report Sheet
-                if (_reactionTarget != null)
+                // Overlay: Open Animated Stickers Picker
+                if (_showStickerPicker)
+                  Positioned.fill(
+                    child: OpenStickerPickerSheet(
+                      onClose: () => setState(() => _showStickerPicker = false),
+                      onPickSticker: _sendOpenSticker,
+                    ),
+                  ),
+
+                // Overlay: Click-triggered Floating Quick Reaction Pill
+                if (_reactionTarget != null && !_showFullReactionSheet)
+                  Positioned.fill(
+                    child: _QuickReactionPopover(
+                      message: _reactionTarget!,
+                      state: state,
+                      anchorGlobalPos: _reactionAnchor,
+                      onClose: () => setState(() {
+                        _reactionTarget = null;
+                        _reactionAnchor = null;
+                      }),
+                      onPickReaction: (token) {
+                        final target = _reactionTarget!;
+                        setState(() {
+                          _reactionTarget = null;
+                          _reactionAnchor = null;
+                        });
+                        widget.bridge.toggleChatReaction(
+                          chatId: widget.chatId,
+                          messageId: target.messageId,
+                          reactionValue: token,
+                        );
+                      },
+                      onExpandMore: () =>
+                          setState(() => _showFullReactionSheet = true),
+                      onCopyText: () {
+                        final target = _reactionTarget!;
+                        Clipboard.setData(ClipboardData(text: target.text));
+                        setState(() {
+                          _reactionTarget = null;
+                          _reactionAnchor = null;
+                          _errorText = 'Скопировано в буфер обмена.';
+                        });
+                      },
+                      onReport: () {
+                        final target = _reactionTarget!;
+                        _reportReasonCtrl.clear();
+                        setState(() {
+                          _reactionTarget = null;
+                          _reactionAnchor = null;
+                          _reportTarget = target;
+                        });
+                      },
+                    ),
+                  ),
+
+                // Overlay: Full Custom Emojis & Report Sheet
+                if (_reactionTarget != null && _showFullReactionSheet)
                   Positioned.fill(
                     child: _ReactionSheetOverlay(
                       message: _reactionTarget!,
                       state: state,
-                      onClose: () => setState(() => _reactionTarget = null),
+                      onClose: () => setState(() {
+                        _showFullReactionSheet = false;
+                        _reactionTarget = null;
+                        _reactionAnchor = null;
+                      }),
                       onPickReaction: (token) {
                         final target = _reactionTarget!;
-                        setState(() => _reactionTarget = null);
+                        setState(() {
+                          _showFullReactionSheet = false;
+                          _reactionTarget = null;
+                          _reactionAnchor = null;
+                        });
                         widget.bridge.toggleChatReaction(
                           chatId: widget.chatId,
                           messageId: target.messageId,
@@ -601,7 +754,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                         final target = _reactionTarget!;
                         _reportReasonCtrl.clear();
                         setState(() {
+                          _showFullReactionSheet = false;
                           _reactionTarget = null;
+                          _reactionAnchor = null;
                           _reportTarget = target;
                         });
                       },
@@ -773,13 +928,293 @@ class _ReactionSheetOverlay extends StatelessWidget {
   }
 }
 
+class _PendingOutgoingMsg {
+  const _PendingOutgoingMsg({
+    required this.localId,
+    required this.text,
+    required this.failed,
+    this.error,
+  });
+
+  final String localId;
+  final String text;
+  final bool failed;
+  final String? error;
+}
+
+class _PendingMessageBubble extends StatelessWidget {
+  const _PendingMessageBubble({
+    required this.item,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final _PendingOutgoingMsg item;
+  final VoidCallback onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AziStudioTheme.colorsOf(context);
+    final type = AziStudioTheme.typeOf(context);
+    final sticker = parseStickerMessage(item.text);
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 300),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Opacity(
+            opacity: item.failed ? 1.0 : 0.72,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                if (sticker != null)
+                  OpenStickerGraphic(
+                    url: sticker.url,
+                    fallbackEmoji: sticker.fallbackEmoji,
+                    size: 112,
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: item.failed
+                          ? colors.dangerSurface
+                          : colors.accent.withValues(alpha: 0.14),
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(18),
+                        topRight: Radius.circular(18),
+                        bottomLeft: Radius.circular(18),
+                        bottomRight: Radius.circular(6),
+                      ),
+                      border: Border.all(
+                        color: item.failed
+                            ? colors.danger.withValues(alpha: 0.45)
+                            : colors.accent.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Text(
+                      item.text,
+                      style: type.body.copyWith(color: colors.textPrimary),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                if (item.failed)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      AziButton(
+                        label: 'Повторить',
+                        variant: AziButtonVariant.secondary,
+                        compact: true,
+                        onPressed: onRetry,
+                      ),
+                      const SizedBox(width: 6),
+                      AziIconButton(
+                        icon: AziIconKind.close,
+                        iconSize: 14,
+                        visualSize: 30,
+                        semanticsLabel: 'Убрать',
+                        onPressed: onDismiss,
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      AziSpinner(
+                        size: 12,
+                        strokeWidth: 1.8,
+                        color: colors.textMuted,
+                      ),
+                      const SizedBox(width: 5),
+                      Text('Отправка…', style: type.caption),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickReactionPopover extends StatefulWidget {
+  const _QuickReactionPopover({
+    required this.message,
+    required this.state,
+    required this.anchorGlobalPos,
+    required this.onClose,
+    required this.onPickReaction,
+    required this.onExpandMore,
+    required this.onCopyText,
+    required this.onReport,
+  });
+
+  final ChatMessageItem message;
+  final AziPlayerState state;
+  final Offset? anchorGlobalPos;
+  final VoidCallback onClose;
+  final ValueChanged<String?> onPickReaction;
+  final VoidCallback onExpandMore;
+  final VoidCallback onCopyText;
+  final VoidCallback onReport;
+
+  @override
+  State<_QuickReactionPopover> createState() => _QuickReactionPopoverState();
+}
+
+class _QuickReactionPopoverState extends State<_QuickReactionPopover>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _scale;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+    )..forward();
+    _scale = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack);
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const quick = <String>['❤️', '🔥', '👍', '😂', '🎵', '😭'];
+    final colors = AziStudioTheme.colorsOf(context);
+    final myUid = widget.state.currentUid;
+    final current = myUid != null ? widget.message.reactions[myUid] : null;
+    final screen = MediaQuery.sizeOf(context);
+    final rawY = widget.anchorGlobalPos?.dy ?? (screen.height * 0.45);
+    final topPos = (rawY - 96).clamp(76.0, screen.height - 190.0);
+    final isSticker = parseStickerMessage(widget.message.text) != null;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onClose,
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: FadeTransition(
+              opacity: _fade,
+              child: const ColoredBox(color: Color(0x55000000)),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            top: topPos,
+            child: Center(
+              child: FadeTransition(
+                opacity: _fade,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(_scale),
+                  child: GestureDetector(
+                    onTap: () {}, // keep popover open when tapping inside
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.panelElevated,
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(color: colors.hairlineStrong),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: const Color(0x66000000),
+                            blurRadius: 22,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (final emoji in quick)
+                              AziSpringPress(
+                                onTap: () => widget.onPickReaction(
+                                  current == emoji ? null : emoji,
+                                ),
+                                child: Container(
+                                  width: 44,
+                                  height: 44,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: current == emoji
+                                        ? colors.accent.withValues(alpha: 0.22)
+                                        : const Color(0x00000000),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Text(
+                                    emoji,
+                                    style: const TextStyle(fontSize: 22),
+                                  ),
+                                ),
+                              ),
+                            AziIconButton(
+                              icon: AziIconKind.plus,
+                              semanticsLabel: 'Все реакции',
+                              visualSize: 38,
+                              iconSize: 18,
+                              onPressed: widget.onExpandMore,
+                            ),
+                            if (widget.message.kind == 'text' && !isSticker)
+                              AziIconButton(
+                                icon: AziIconKind.copy,
+                                semanticsLabel: 'Копировать',
+                                visualSize: 38,
+                                iconSize: 17,
+                                onPressed: widget.onCopyText,
+                              ),
+                            AziIconButton(
+                              icon: AziIconKind.flag,
+                              color: colors.danger,
+                              semanticsLabel: 'Пожаловаться',
+                              visualSize: 38,
+                              iconSize: 17,
+                              onPressed: widget.onReport,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EncryptedMessageBubble extends StatelessWidget {
   const _EncryptedMessageBubble({
     required this.bridge,
     required this.state,
     required this.message,
     required this.isMine,
-    required this.onLongPress,
+    required this.onTapBubble,
     required this.onOpenVideo,
   });
 
@@ -787,13 +1222,16 @@ class _EncryptedMessageBubble extends StatelessWidget {
   final AziPlayerState state;
   final ChatMessageItem message;
   final bool isMine;
-  final VoidCallback onLongPress;
+  final ValueChanged<Offset> onTapBubble;
   final VoidCallback onOpenVideo;
 
   @override
   Widget build(BuildContext context) {
     final colors = AziStudioTheme.colorsOf(context);
     final type = AziStudioTheme.typeOf(context);
+    final sticker = message.decrypted && message.kind == 'text'
+        ? parseStickerMessage(message.text)
+        : null;
 
     final isPlayingThisVoice =
         state.playingVoiceMessageId == message.messageId && state.isVoicePlaying;
@@ -821,8 +1259,15 @@ class _EncryptedMessageBubble extends StatelessWidget {
                 isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: <Widget>[
               GestureDetector(
-                onLongPress: onLongPress,
-                child: Container(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (details) => onTapBubble(details.globalPosition),
+                child: sticker != null
+                    ? OpenStickerGraphic(
+                        url: sticker.url,
+                        fallbackEmoji: sticker.fallbackEmoji,
+                        size: 118,
+                      )
+                    : Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 10,
