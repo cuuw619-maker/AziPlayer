@@ -348,10 +348,9 @@ class _OnlineMusicSheetState extends State<OnlineMusicSheet> {
                 ),
                 const SizedBox(width: 8),
                 AziButton(
-                  label: 'Добавить',
+                  label: _importingSpotify ? 'Загрузка…' : 'Добавить',
                   compact: true,
-                  loading: _importingSpotify,
-                  onPressed: _importSpotifyUrl,
+                  onPressed: _importingSpotify ? null : _importSpotifyUrl,
                 ),
               ],
             ),
