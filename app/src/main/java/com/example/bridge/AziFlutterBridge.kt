@@ -111,13 +111,13 @@ class AziFlutterBridge(
     private val playbackController = PlaybackController(appContext).apply {
         crossfadeSec = 0
     }
-    private val audioEffects = AziAudioEffectsManager(appContext).also { fx ->
+    private val audioEffects: AziAudioEffectsManager = AziAudioEffectsManager(appContext).also { fx ->
         playbackController.crossfadeSec = fx.crossfadeSec
         AziPlaybackService.applyCrossfadeSec(fx.crossfadeSec)
         AziPlaybackService.applySkipSilence(fx.skipSilenceEnabled)
-        AziPlaybackService.onActiveSessionChanged = { newSessionId ->
+        AziPlaybackService.onActiveSessionChanged = { newSessionId: Int ->
             scope.launch {
-                audioEffects.attachSessionIfNeeded(newSessionId)
+                fx.attachSessionIfNeeded(newSessionId)
             }
         }
     }
